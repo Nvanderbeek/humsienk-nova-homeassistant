@@ -1,0 +1,199 @@
+# Dashboard Humsienk NOVA: alleen weergave, bedient niets behalve het leesscript (met bevestiging).
+# Alleen standaardkaarten van Home Assistant, geen HACS nodig.
+# Gebruik: als YAML-dashboard (lovelace: dashboards: ... mode: yaml, filename: dashboards/humsienk.yaml)
+# of plak de inhoud in de "Raw configuration editor" van een nieuw dashboard.
+title: Batterij
+views:
+  - title: Batterij
+    path: batterij
+    icon: mdi:home-battery
+    type: sections
+    max_columns: 3
+    sections:
+      # --- Rij 1: drie kolommen ---
+      - type: grid
+        cards:
+          - type: heading
+            heading: Nu
+            icon: mdi:home-battery
+          - type: gauge
+            entity: sensor.humsienk_soc
+            name: Lading
+            min: 0
+            max: 100
+            needle: true
+            severity:
+              red: 0
+              yellow: 15
+              green: 40
+          - type: tile
+            entity: sensor.humsienk_batterijvermogen
+            name: Batterij (+ uit, − in)
+          - type: tile
+            entity: sensor.humsienk_stand_advies
+            name: Advies
+          - type: tile
+            entity: sensor.humsienk_netvermogen
+            name: Naar huis
+          - type: tile
+            entity: sensor.humsienk_ac_laadvermogen
+            name: Laden uit net
+          - type: tile
+            entity: sensor.humsienk_setpoint_terugmelding
+            name: Gevraagd vermogen
+          - type: tile
+            entity: sensor.humsienk_pv_vermogen
+            name: PV-ingang
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Prijzen en advies
+            icon: mdi:cash-clock
+          - type: markdown
+            content: |
+              {%- set p = state_attr('sensor.humsienk_marktprijzen', 'prijzen') or [] %}
+              {%- set start = state_attr('sensor.humsienk_marktprijzen', 'start') %}
+              {%- set iv = state_attr('sensor.humsienk_marktprijzen', 'interval') | int(60) %}
+              {%- set a = 'sensor.humsienk_stand_advies' %}
+              {%- set laag = state_attr(a, 'drempel_laden') | float(-9) %}
+              {%- set hoog = state_attr(a, 'drempel_ontladen') | float(9) %}
+              {%- macro eur(x) %}€ {{ ('%.3f' | format(x)) | replace('.', ',') }}{% endmacro %}
+              {%- macro cel(h) %}
+              {%- set blok = p[i0 + h * per_uur : i0 + (h + 1) * per_uur] %}
+              {%- if blok %}
+              {%- set gem = (blok | sum) / (blok | count) %}
+              {%- set teken = '🟢' if gem <= laag else ('🔴' if gem >= hoog else '⚪') -%}
+              {{ (t0 + h * 3600) | timestamp_custom('%H:%M') }} | {{ eur(gem) }} | {{ teken }}
+              {%- else %} | | {% endif %}
+              {%- endmacro %}
+              {%- if p and start %}
+              {%- set per_uur = (60 // iv) if iv < 60 else 1 %}
+              {%- set i = ((as_timestamp(now()) - as_timestamp(start)) // (iv * 60)) | int %}
+              {%- set i0 = i - i % per_uur %}
+              {%- set t0 = as_timestamp(start) + i0 * iv * 60 %}
+              **Nu {{ eur(state_attr(a, 'prijs_nu') | float(0)) }}** per kWh
+
+              | Vanaf | Prijs | | Vanaf | Prijs | |
+              |---|---|---|---|---|---|
+              {%- for h in range(8) %}
+              | {{ cel(h) | trim }} | {{ cel(h + 8) | trim }} |
+              {%- endfor %}
+
+              🟢 laden (≤ {{ eur(laag) }}) · 🔴 ontladen (≥ {{ eur(hoog) }})
+              {%- else %}
+              Nog geen prijzen van EnergyZero.
+              {%- endif %}
+          - type: tile
+            entity: input_boolean.humsienk_zonmodus
+            name: Zonmodus (voorjaar/zomer)
+            grid_options:
+              columns: full
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Bewaking
+            icon: mdi:shield-check
+          - type: tile
+            entity: binary_sensor.humsienk_storing
+            name: Storing
+          - type: tile
+            entity: binary_sensor.humsienk_begrenzing_afwijkend
+            name: Begrenzing afwijkend
+          - type: tile
+            entity: sensor.humsienk_grid_tie_cap
+            name: Begrenzing
+          - type: tile
+            entity: binary_sensor.humsienk_energy_save
+            name: Energy save
+          - type: tile
+            entity: sensor.humsienk_temperatuur_omvormer
+            name: Omvormer
+          - type: tile
+            entity: sensor.humsienk_temperatuur_pv_koellichaam
+            name: PV-koellichaam
+          - type: tile
+            entity: sensor.humsienk_temperatuur_3
+            name: Temperatuur 3
+          - type: tile
+            entity: script.humsienk_ems_uitlezen
+            name: EMS uitlezen
+            icon: mdi:file-download-outline
+            tap_action:
+              action: perform-action
+              perform_action: script.humsienk_ems_uitlezen
+              confirmation:
+                text: >-
+                  Leest de EMS-instellingen via de JSON-API (verandert niets).
+                  Sluit eerst de Humsienk-app. Doorgaan?
+          - type: markdown
+            content: >-
+              Ruwe waarden: fout {{ states('sensor.humsienk_fout_raw') }},
+              energy save {{ states('sensor.humsienk_energy_save_raw') }},
+              begrenzing {{ states('sensor.humsienk_grid_tie_cap') }} /
+              {{ states('sensor.humsienk_grid_tie_cap_kopie') }} W,
+              noodstroom {{ states('sensor.humsienk_noodstroomvermogen') }} W.
+
+      # --- Rij 2: volle breedte (raster van 36 kolommen) ---
+      - type: grid
+        cards:
+          - type: heading
+            heading: Energie per dag
+            icon: mdi:battery-sync
+          - type: tile
+            entity: sensor.humsienk_energie_geladen
+            name: Geladen (totaal)
+          - type: tile
+            entity: sensor.humsienk_energie_ontladen
+            name: Ontladen (totaal)
+          - type: statistics-graph
+            title: Per dag (kWh)
+            period: day
+            days_to_show: 14
+            chart_type: bar
+            stat_types:
+              - change
+            grid_options:
+              columns: full
+            entities:
+              - entity: sensor.humsienk_energie_uit_net_geladen
+                name: Uit net
+              - entity: sensor.humsienk_energie_geladen
+                name: In batterij
+              - entity: sensor.humsienk_energie_ontladen
+                name: Uit batterij
+
+      - type: grid
+        column_span: 3
+        cards:
+          - type: heading
+            heading: Verloop (24 uur)
+            icon: mdi:chart-line
+          - type: history-graph
+            title: Lading
+            hours_to_show: 24
+            min_y_axis: 0
+            max_y_axis: 100
+            grid_options:
+              columns: 18
+            entities:
+              - entity: sensor.humsienk_soc
+                name: Lading
+          - type: history-graph
+            title: Vermogen
+            hours_to_show: 24
+            grid_options:
+              columns: 18
+            entities:
+              - entity: sensor.humsienk_batterijvermogen
+                name: Batterij
+              - entity: sensor.humsienk_ac_laadvermogen
+                name: Laden uit net
+          - type: history-graph
+            hours_to_show: 24
+            grid_options:
+              columns: full
+            entities:
+              - entity: sensor.humsienk_stand_advies
+                name: Advies

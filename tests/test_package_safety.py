@@ -1,0 +1,126 @@
+"""Bewaakt dat het package alleen leest (zie README.md)."""
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+PACKAGES = Path(__file__).resolve().parent.parent / "packages"
+LEZEN = PACKAGES / "humsienk.yaml"
+ALL = [LEZEN]
+
+
+class Loader(yaml.SafeLoader):
+    pass
+
+
+Loader.add_constructor("!secret", lambda loader, node: f"<secret:{loader.construct_scalar(node)}>")
+
+
+def load(path):
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=Loader)
+
+
+def test_no_writable_modbus_entities():
+    for hub in load(LEZEN)["modbus"]:
+        for kind in ("switches", "numbers", "selects", "climates", "fans", "lights", "covers"):
+            assert kind not in hub, f"beschrijfbare Modbus-entiteit '{kind}' in hub {hub['name']}"
+
+
+@pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
+def test_no_modbus_writes_at_all(path):
+    """Modbus blijft alleen-lezen."""
+    text = path.read_text(encoding="utf-8")
+    assert not re.search(r"modbus\.(write_register|write_coil)", text)
+
+
+def test_hub_uses_secret_host():
+    hub = next(h for h in load(LEZEN)["modbus"] if h["name"] == "humsienk")
+    assert hub["host"].startswith("<secret:")
+
+
+@pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
+def test_no_real_ip_addresses(path):
+    assert not re.search(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", path.read_text(encoding="utf-8"))
+
+
+def test_unique_ids_unique():
+    ids = [s["unique_id"] for h in load(LEZEN)["modbus"] for s in h["sensors"]]
+    assert len(ids) == len(set(ids))
+
+
+@pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
+def test_input_numbers_bounded(path):
+    for n in (load(path).get("input_number") or {}).values():
+        assert n["min"] >= -800 and n["max"] <= 800
+
+
+SHELL = re.compile(r"^python3 /config/scripts/aecc_json\.py \{\{ ip \}\} get$")
+
+
+@pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
+def test_shell_commands_only_get(path):
+    for name, cmd in (load(path).get("shell_command") or {}).items():
+        assert SHELL.match(cmd), f"{name}: onverwacht commando {cmd!r}"
+
+
+def test_read_package_sends_no_control():
+    """Het lees-package mag alleen 'get' aanroepen."""
+    for cmd in load(LEZEN).get("shell_command", {}).values():
+        assert cmd.endswith(" get")
+
+
+def doorloop(knoop):
+    if isinstance(knoop, dict):
+        yield knoop
+        for v in knoop.values():
+            yield from doorloop(v)
+    elif isinstance(knoop, list):
+        for v in knoop:
+            yield from doorloop(v)
+
+
+def test_read_package_automations_only_notify():
+    """Automatiseringen in het lees-package sturen alleen meldingen; ze bedienen niets."""
+    autos = load(LEZEN).get("automation", [])
+    assert autos, "verwacht meldingen in het lees-package"
+    for auto in autos:
+        for knoop in doorloop(auto["actions"]):
+            actie = knoop.get("action")
+            if actie is not None:
+                assert actie in ("<secret:humsienk_notify>", "persistent_notification.create"), (auto["id"], actie)
+
+
+def test_energy_counters_read_only_sources():
+    """kWh-tellers integreren alleen Humsienk-sensoren uit dit package."""
+    for s in load(LEZEN).get("sensor", []):
+        assert s["platform"] == "integration"
+        assert s["source"].startswith("sensor.humsienk_")
+        assert s["unit_prefix"] == "k"
+
+
+def test_low_soc_alert():
+    """Melding bij SOC < 9 % gedurende 5 minuten ."""
+    auto = next(a for a in load(LEZEN)["automation"] if a["id"] == "humsienk_melding_soc_laag")
+    trig = auto["triggers"][0]
+    assert trig["entity_id"] == "sensor.humsienk_soc"
+    assert trig["below"] == 9 and trig["for"] == "00:05:00"
+    assert auto["actions"][0]["action"] == "<secret:humsienk_notify>"
+
+
+def test_temperature_alert_threshold():
+    """Melding boven 65 °C: boven de gemeten laadnachten (max 61,0 °C), zodat hij niet elke nacht afgaat."""
+    auto = next(a for a in load(LEZEN)["automation"] if a["id"] == "humsienk_melding_temperatuur")
+    assert auto["triggers"][0]["above"] == 65
+
+
+def test_settings_sensors_read_only_and_slow():
+    """Instellingen (laadstroom, netnorm, SOC-grenzen) alleen lezen, hooguit eens per 10 minuten."""
+    instellingen = {41005, 41009, 41023, 41027, 39630, *range(41115, 41120)}
+    sensors = [s for hub in load(LEZEN)["modbus"] for s in hub.get("sensors", [])]
+    gevonden = {s["address"] for s in sensors if s["address"] in instellingen}
+    assert gevonden == instellingen
+    for s in sensors:
+        if s["address"] in instellingen:
+            assert s["input_type"] == "holding"
+            assert s["scan_interval"] >= 600, s["name"]

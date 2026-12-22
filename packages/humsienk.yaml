@@ -1,0 +1,544 @@
+# Humsienk NOVA 2500 W / 7,68 kWh (AECC) via Waveshare RS485 TO POE ETH (B) – Modbus TCP<->RTU
+# Gateway !secret humsienk_waveshare_ip:502 · NOVA RJ45 pin 7 (485A) / pin 8 (485B), andere aders NIET aansluiten
+# 9600 8N1 · slave 1 · gateway zonder opslag ("non-storage") · alle registers holding
+# Registers volgens makstech/esphome-aecc, fonske/Voltdeer (rs485 stand alone) en de Lunergy Modbus TCP-handleiding
+#
+# FASE 1: ALLEEN LEZEN. Geen beschrijfbare Modbus-entiteiten (geen modbus switch/number/select).
+# Dit bestand schrijft NIETS naar de batterij. Het advies (laden / vasthouden / zelfverbruik) is
+# alleen informatie; sturing zit niet in deze repo.
+# Veiligheidsregels en registertabel: zie README.md en docs/registers.md.
+
+modbus:
+  - name: humsienk
+    type: tcp
+    host: !secret humsienk_waveshare_ip
+    port: 502
+    timeout: 5
+    delay: 1
+    message_wait_milliseconds: 100   # AECC wil >= 12 ms tussen frames; ruim genomen
+    sensors:
+      # --- Live telemetrie (0xFE06 e.v.) ---
+      - name: "Humsienk SOC"
+        unique_id: humsienk_soc
+        device_address: 1
+        address: 65030         # 0xFE06
+        input_type: holding
+        data_type: uint16
+        unit_of_measurement: "%"
+        device_class: battery
+        state_class: measurement
+        scan_interval: 10
+      - name: "Humsienk batterijvermogen"
+        unique_id: humsienk_battery_power
+        device_address: 1
+        address: 65031         # 0xFE07, + = ontladen, - = laden
+        input_type: holding
+        data_type: int16
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        scan_interval: 10
+      - name: "Humsienk AC-laadvermogen"
+        unique_id: humsienk_ac_charge_power
+        device_address: 1
+        address: 65032         # 0xFE08, vermogen uit het net om te laden (incl. standby/omzetverlies)
+        input_type: holding
+        data_type: int16       # Lunergy-handleiding: I16
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        scan_interval: 10
+      - name: "Humsienk netvermogen"
+        unique_id: humsienk_grid_power
+        device_address: 1
+        address: 65034         # 0xFE0A, eigen netpoort, + = leveren aan huis/net
+        input_type: holding
+        data_type: int16
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        scan_interval: 10
+      - name: "Humsienk noodstroomvermogen"
+        unique_id: humsienk_backup_power
+        device_address: 1
+        address: 65040         # 0xFE10, noodstroomstopcontacten, + = uitgaand
+        input_type: holding
+        data_type: int16       # Lunergy-handleiding: I16
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        scan_interval: 30
+      - name: "Humsienk setpoint terugmelding"
+        unique_id: humsienk_setpoint_readback
+        device_address: 1
+        address: 65046         # 0xFE16, + = ontladen, - = laden (alleen gelezen)
+        input_type: holding
+        data_type: int16
+        unit_of_measurement: "W"
+        device_class: power
+        scan_interval: 10
+      - name: "Humsienk PV-vermogen"
+        unique_id: humsienk_pv_power
+        device_address: 1
+        address: 65055         # 0xFE1F, micro-omvormerpoort; ruw negatief bij opwek
+        input_type: holding
+        data_type: int16
+        scale: -1
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        scan_interval: 30
+
+      # --- Temperaturen (0x7579-0x757B), x0,1 °C ---
+      - name: "Humsienk temperatuur PV-koellichaam"
+        unique_id: humsienk_temp_pv
+        device_address: 1
+        address: 30073
+        input_type: holding
+        data_type: int16
+        scale: 0.1
+        precision: 1
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        scan_interval: 60
+      - name: "Humsienk temperatuur omvormer"
+        unique_id: humsienk_temp_inverter
+        device_address: 1
+        address: 30074
+        input_type: holding
+        data_type: int16
+        scale: 0.1
+        precision: 1
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        scan_interval: 60
+      - name: "Humsienk temperatuur 3"
+        unique_id: humsienk_temp_3
+        device_address: 1
+        address: 30075         # support 18-12: waarschijnlijk BMS-vermogensprint, geen celtemperatuur
+        input_type: holding
+        data_type: int16
+        scale: 0.1
+        precision: 1
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        scan_interval: 60
+
+      # --- Instellingen, alleen lezen (wijzigen via de Humsienk-app, nooit vanuit HA) ---
+      - name: "Humsienk grid-tie cap"
+        unique_id: humsienk_grid_tie_cap
+        device_address: 1
+        address: 41023         # 0xA03F onGridActivePowerSet, verwacht 800
+        input_type: holding
+        data_type: uint16
+        unit_of_measurement: "W"
+        scan_interval: 600
+      - name: "Humsienk grid-tie cap kopie"
+        unique_id: humsienk_grid_tie_cap_mirror
+        device_address: 1
+        address: 39630         # 0x9ACE, hoort gelijk te zijn aan 0xA03F
+        input_type: holding
+        data_type: uint16
+        unit_of_measurement: "W"
+        scan_interval: 600
+      - name: "Humsienk energy save raw"
+        unique_id: humsienk_energy_save_raw
+        device_address: 1
+        address: 41005         # 0xA02D ecoEn: 0 uit / 1 aan
+        input_type: holding
+        data_type: uint16
+        scan_interval: 600
+      # Adressen uit fonske/Voltdeer (makstech-registerkaart), op de NOVA met de hand gelezen 21-12.
+      - name: "Humsienk netladestroom"
+        unique_id: humsienk_netladestroom
+        device_address: 1
+        address: 41009         # 0xA031 mains max charge current, x0,1 A (21-12: 300 = app 30 A)
+        input_type: holding
+        data_type: uint16
+        scale: 0.1
+        precision: 1
+        unit_of_measurement: "A"
+        device_class: current
+        scan_interval: 600
+      - name: "Humsienk netnorm raw"
+        unique_id: humsienk_netnorm_raw
+        device_address: 1
+        address: 41027         # 0xA043 grid standard, 0 = GNL .. 10 = EN50549-PL (21-12: 1)
+        input_type: holding
+        data_type: uint16
+        scan_interval: 600
+      - name: "Humsienk SOC alarm laag"
+        unique_id: humsienk_soc_alarm_laag
+        device_address: 1
+        address: 41115         # 0xA09B SOC low alarm (21-12: 15)
+        input_type: holding
+        data_type: uint16
+        unit_of_measurement: "%"
+        scan_interval: 600
+      - name: "Humsienk SOC uitschakelen"
+        unique_id: humsienk_soc_uitschakelen
+        device_address: 1
+        address: 41116         # 0xA09C SOC shutdown (21-12: 5 = app)
+        input_type: holding
+        data_type: uint16
+        unit_of_measurement: "%"
+        scan_interval: 600
+      - name: "Humsienk SOC vol"
+        unique_id: humsienk_soc_vol
+        device_address: 1
+        address: 41117         # 0xA09D SOC full (21-12: 100)
+        input_type: holding
+        data_type: uint16
+        unit_of_measurement: "%"
+        scan_interval: 600
+      - name: "Humsienk SOC omvormer naar net"
+        unique_id: humsienk_soc_omvormer_naar_net
+        device_address: 1
+        address: 41118         # 0xA09E SOC inverter to mains (21-12: 10)
+        input_type: holding
+        data_type: uint16
+        unit_of_measurement: "%"
+        scan_interval: 600
+      - name: "Humsienk SOC net naar omvormer"
+        unique_id: humsienk_soc_net_naar_omvormer
+        device_address: 1
+        address: 41119         # 0xA09F SOC mains to inverter (21-12: 100)
+        input_type: holding
+        data_type: uint16
+        unit_of_measurement: "%"
+        scan_interval: 600
+
+      # --- Status (ruwe code, vertaald in template hieronder) ---
+      - name: "Humsienk fout raw"
+        unique_id: humsienk_fault_raw
+        device_address: 1
+        address: 65039         # 0xFE0F, 0 = normaal
+        input_type: holding
+        data_type: uint16
+        scan_interval: 30
+
+template:
+  - binary_sensor:
+      - name: "Humsienk storing"
+        unique_id: humsienk_storing
+        device_class: problem
+        state: "{{ states('sensor.humsienk_fout_raw') | int(0) != 0 }}"
+        availability: "{{ has_value('sensor.humsienk_fout_raw') }}"
+      # Waarschuwt als de 800 W-begrenzing (in de app gezet) afwijkt of de twee kopieën verschillen.
+      - name: "Humsienk begrenzing afwijkend"
+        unique_id: humsienk_begrenzing_afwijkend
+        device_class: problem
+        state: >
+          {% set a = states('sensor.humsienk_grid_tie_cap') | int(0) %}
+          {% set b = states('sensor.humsienk_grid_tie_cap_kopie') | int(0) %}
+          {{ a > 800 or a != b }}
+        availability: >
+          {{ has_value('sensor.humsienk_grid_tie_cap')
+             and has_value('sensor.humsienk_grid_tie_cap_kopie') }}
+      # Energy save (0xA02D) alleen uitlezen; instellen gebeurt in de Humsienk-app (regel 3).
+      - name: "Humsienk energy save"
+        unique_id: humsienk_energy_save
+        icon: mdi:leaf
+        state: "{{ states('sensor.humsienk_energy_save_raw') | int(0) == 1 }}"
+        availability: "{{ has_value('sensor.humsienk_energy_save_raw') }}"
+      - name: "Humsienk energy save uit"
+        unique_id: humsienk_energy_save_uit
+        device_class: problem
+        state: "{{ states('sensor.humsienk_energy_save_raw') | int(-1) == 0 }}"
+        availability: "{{ has_value('sensor.humsienk_energy_save_raw') }}"
+
+  # Netnorm (0xA043) alleen uitlezen; instellen via app of Humsienk-support (regel 3/4).
+  # Volgorde gelijk aan de app-lijst; per firmware kan dit afwijken, dus de ruwe code blijft zichtbaar.
+  - sensor:
+      - name: "Humsienk netnorm"
+        unique_id: humsienk_netnorm
+        icon: mdi:transmission-tower
+        state: >
+          {% set namen = ['GNL', 'VDE4105', 'IEEE1547', 'CEI-021', 'VDE0126',
+                          'EN50549 General', 'EN50549-SE', 'EN50549-DK1', 'SI4777',
+                          'TOR-Z1', 'EN50549-PL'] %}
+          {% set c = states('sensor.humsienk_netnorm_raw') | int(-1) %}
+          {{ namen[c] if 0 <= c < namen | count else 'onbekend (' ~ c ~ ')' }}
+        availability: "{{ has_value('sensor.humsienk_netnorm_raw') }}"
+
+  # --- Splitsing batterijvermogen voor de kWh-tellers (Energiedashboard) ---
+  - sensor:
+      - name: "Humsienk laadvermogen"
+        unique_id: humsienk_laadvermogen
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: "{{ [0, -(states('sensor.humsienk_batterijvermogen') | int(0))] | max }}"
+        availability: "{{ has_value('sensor.humsienk_batterijvermogen') }}"
+      - name: "Humsienk ontlaadvermogen"
+        unique_id: humsienk_ontlaadvermogen
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: "{{ [0, states('sensor.humsienk_batterijvermogen') | int(0)] | max }}"
+        availability: "{{ has_value('sensor.humsienk_batterijvermogen') }}"
+      - name: "Humsienk netlaadvermogen"
+        unique_id: humsienk_netlaadvermogen
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: "{{ [0, states('sensor.humsienk_ac_laadvermogen') | int(0)] | max }}"
+        availability: "{{ has_value('sensor.humsienk_ac_laadvermogen') }}"
+
+  # --- Prijzen: EnergyZero vandaag + morgen (all-in incl. btw, per kwartier), elk uur opgehaald ---
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "1"
+    actions:
+      - action: energyzero.get_energy_prices
+        data:
+          config_entry: !secret energyzero_entry_id
+          incl_vat: true
+          price_type: all_in     # standaard is 'market'; los van de instelling van de integratie
+          interval: quarter      # standaard is 'hour'; los van de instelling van de integratie
+        response_variable: vandaag
+      - action: energyzero.get_energy_prices
+        continue_on_error: true          # morgen staat er pas na ~14:00
+        data:
+          config_entry: !secret energyzero_entry_id
+          incl_vat: true
+          price_type: all_in
+          interval: quarter
+          start: "{{ (today_at() + timedelta(days=1)).isoformat() }}"
+          end: "{{ (today_at() + timedelta(days=1, hours=23, minutes=59)).isoformat() }}"
+        response_variable: morgen
+    sensor:
+      - name: "Humsienk marktprijzen"
+        unique_id: humsienk_marktprijzen
+        icon: mdi:cash-clock
+        state: >
+          {% set m = morgen.prices if morgen is defined and morgen.prices is defined else [] %}
+          {{ (vandaag.prices + m) | count }}
+        attributes:
+          start: "{{ vandaag.prices[0].timestamp }}"
+          interval: >
+            {% set v = vandaag.prices %}
+            {{ ((as_timestamp(v[1].timestamp) - as_timestamp(v[0].timestamp)) / 60) | int
+               if v | count > 1 else 60 }}
+          prijzen: >
+            {% set m = morgen.prices if morgen is defined and morgen.prices is defined else [] %}
+            {{ (vandaag.prices + m) | map(attribute='price') | map('round', 4) | list }}
+
+  # --- Advies: welke stand de sturing (fase 2) zou kiezen. Stuurt zelf NIETS. ---
+  # laden        = dalslot, ca. 1,6 kW (goedkoopste kwartieren, alleen bij genoeg spreiding)
+  # vasthouden   = custom 0 W (lading bewaren voor de piek)
+  # zelfverbruik = batterij dekt zelf het huisverbruik via de HomeWizard P1 (max 800 W)
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "/5"
+      - trigger: state
+        entity_id:
+          - sensor.humsienk_marktprijzen
+          - input_boolean.humsienk_zonmodus
+    actions:
+      - variables:
+          # Instelbaar (pas aan in YAML):
+          opslag: 0             # EUR/kWh bovenop de EnergyZero-prijs; 0 want price_type all_in
+          rendement: 0.85       # rondgang laden + ontladen
+          slijtage: 0.03        # EUR/kWh: ~EUR 1.077 / (6000 cycli x 7,68 kWh x 0,9)
+          laadtempo: 1.4        # kW in de batterij; laadstroom app 30 A = ca. 1,6 kW AC, min verlies/pauzes
+          verbruik: 0.8         # kW ontlaadtempo; gemeten huisverbruik 17-21 u 1,43 kW (15-12), batterij max 0,8
+          min_soc: 12           # gelijk aan MIN_SOC in scripts/aecc_json.py
+          # Afgeleid:
+          p: "{{ state_attr('sensor.humsienk_marktprijzen', 'prijzen') or [] }}"
+          start: "{{ state_attr('sensor.humsienk_marktprijzen', 'start') or '' }}"
+          iv: "{{ state_attr('sensor.humsienk_marktprijzen', 'interval') | int(60) }}"
+          soc: "{{ states('sensor.humsienk_soc') | float(-1) }}"
+          zon: "{{ is_state('input_boolean.humsienk_zonmodus', 'on') }}"
+          i: "{{ ((as_timestamp(now()) - as_timestamp(start, 0)) // (iv * 60)) | int if start else -1 }}"
+          toekomst: "{{ p[i:] if 0 <= i < p | count else [] }}"
+          geldig: "{{ toekomst | count > 0 and soc >= 0 }}"
+          uur: "{{ iv / 60 }}"
+          n_laden: "{{ ((100 - soc) / 100 * 7.68 / (laadtempo * uur) + 0.999) | int if geldig else 0 }}"
+          n_ontladen: >
+            {{ (([soc - min_soc, 0] | max) / 100 * 7.68 * 0.94 / (verbruik * uur) + 0.999) | int
+               if geldig else 0 }}
+          markt_nu: "{{ toekomst[0] if geldig else 0 }}"
+          nu: "{{ markt_nu + opslag }}"
+          # laagste prijs van alle bekende uren (ook voorbije): daarvoor is de lading ingekocht
+          laag: "{{ (p | min if geldig else 0) + opslag }}"
+          hoog: "{{ (toekomst | max if geldig else 0) + opslag }}"
+          drempel_laden: >
+            {{ ((toekomst | sort)[[n_laden, toekomst | count] | min - 1] + opslag)
+               if geldig and n_laden > 0 else -999 }}
+          drempel_ontladen: >
+            {{ ((toekomst | sort(reverse=true))[[n_ontladen, toekomst | count] | min - 1] + opslag)
+               if geldig and n_ontladen > 0 else 999 }}
+          stand: >
+            {% if not geldig %}zelfverbruik
+            {% elif soc < 98 and nu <= drempel_laden and hoog >= nu / rendement + slijtage
+                    and (not zon or markt_nu < 0) %}laden
+            {% elif nu >= drempel_ontladen and nu >= laag / rendement + slijtage %}zelfverbruik
+            {% elif zon %}zelfverbruik
+            {% else %}vasthouden{% endif %}
+    sensor:
+      - name: "Humsienk stand advies"
+        unique_id: humsienk_stand_advies
+        icon: mdi:battery-clock
+        state: "{{ stand | trim }}"
+        attributes:
+          prijs_nu: "{{ nu | round(3) }}"
+          drempel_laden: "{{ drempel_laden | round(3) }}"
+          drempel_ontladen: "{{ drempel_ontladen | round(3) }}"
+          kwartieren_laden: "{{ n_laden }}"
+          kwartieren_ontladen: "{{ n_ontladen }}"
+          prijzen_bekend: "{{ geldig }}"
+
+input_boolean:
+  humsienk_zonmodus:
+    name: "Humsienk zonmodus (voorjaar/zomer)"
+    icon: mdi:white-balance-sunny
+
+shell_command:
+  # Alleen lezen: haalt de energiemanager-instellingen op via de JSON-API (TCP 8080).
+  humsienk_ems_get: "python3 /config/scripts/aecc_json.py {{ ip }} get"
+
+script:
+  humsienk_ems_uitlezen:
+    alias: "Humsienk EMS-configuratie uitlezen"
+    description: "Leest de energiemanager-registers via de JSON-API. Verandert niets. Sluit eerst de Humsienk-app."
+    mode: single
+    sequence:
+      - action: shell_command.humsienk_ems_get
+        data:
+          ip: !secret humsienk_wifi_ip
+        response_variable: ems
+      - action: persistent_notification.create
+        data:
+          title: "Humsienk EMS-configuratie"
+          message: "{{ ems.stdout }}{{ ems.stderr }}"
+
+# --- kWh-tellers voor het Energiedashboard (Instellingen > Dashboards > Energie > Thuisbatterij) ---
+# Riemann-som over het vermogen; max_sub_interval houdt de teller lopend bij constant vermogen.
+sensor:
+  - platform: integration
+    source: sensor.humsienk_laadvermogen
+    name: "Humsienk energie geladen"
+    unique_id: humsienk_energie_geladen
+    unit_prefix: k
+    round: 3
+    method: left
+    max_sub_interval:
+      minutes: 5
+  - platform: integration
+    source: sensor.humsienk_ontlaadvermogen
+    name: "Humsienk energie ontladen"
+    unique_id: humsienk_energie_ontladen
+    unit_prefix: k
+    round: 3
+    method: left
+    max_sub_interval:
+      minutes: 5
+  - platform: integration
+    source: sensor.humsienk_netlaadvermogen
+    name: "Humsienk energie uit net geladen"
+    unique_id: humsienk_energie_uit_net_geladen
+    unit_prefix: k
+    round: 3
+    method: left
+    max_sub_interval:
+      minutes: 5
+
+# --- Meldingen (alleen berichten, bedient niets) ---
+# humsienk_notify in secrets.yaml, bijvoorbeeld notify.mobile_app_<telefoon>.
+automation:
+  - id: humsienk_melding_storing
+    alias: "Humsienk melding storing"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.humsienk_storing
+        to: "on"
+        for: "00:01:00"
+    actions:
+      - action: !secret humsienk_notify
+        data:
+          title: "Batterij: storing"
+          message: "Foutcode {{ states('sensor.humsienk_fout_raw') }}. Kijk in de Humsienk-app."
+  - id: humsienk_melding_instellingen
+    alias: "Humsienk melding instellingen afwijkend"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.humsienk_begrenzing_afwijkend
+        to: "on"
+        for: "00:05:00"
+        id: begrenzing
+      - trigger: state
+        entity_id: binary_sensor.humsienk_energy_save_uit
+        to: "on"
+        for: "00:05:00"
+        id: energy_save
+    actions:
+      - action: !secret humsienk_notify
+        data:
+          title: "Batterij: instelling veranderd"
+          message: >
+            {% if trigger.id == 'begrenzing' %}Begrenzing is
+            {{ states('sensor.humsienk_grid_tie_cap') }} W (kopie
+            {{ states('sensor.humsienk_grid_tie_cap_kopie') }} W), verwacht 800 W.
+            {% else %}Energy save staat uit.{% endif %} Zet het terug in de Humsienk-app.
+  - id: humsienk_melding_temperatuur
+    alias: "Humsienk melding temperatuur"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id:
+          - sensor.humsienk_temperatuur_pv_koellichaam
+          - sensor.humsienk_temperatuur_omvormer
+          - sensor.humsienk_temperatuur_3
+        above: 65          # laadnachten: 58,5 °C (15-12, 1,7 kW), 61,0 °C (16-12, 1,5 kW)
+        for: "00:05:00"
+    actions:
+      - action: !secret humsienk_notify
+        data:
+          title: "Batterij: warm"
+          message: >
+            {{ trigger.to_state.name }} is {{ trigger.to_state.state }} °C
+            (laadvermogen {{ states('sensor.humsienk_ac_laadvermogen') }} W).
+            Overweeg een lagere grens in het laadplan van de app.
+  # Min SOC is 10 % (3023), maar het app-slot 3003 heeft als laatste veld 3 %. Dat veld
+  # gaat waarschijnlijk vóór 3023 (StekkerDeal #36). Deze melding laat zien of dat gebeurt.
+  - id: humsienk_melding_soc_laag
+    alias: "Humsienk melding SOC onder 9 %"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.humsienk_soc
+        below: 9
+        for: "00:05:00"
+    actions:
+      - action: !secret humsienk_notify
+        data:
+          title: "Batterij: lading onder 9 %"
+          message: >
+            Lading {{ states('sensor.humsienk_soc') }} %, onder Min SOC 10 %
+            (batterijvermogen {{ states('sensor.humsienk_batterijvermogen') }} W).
+            Mogelijk geldt de 3 % uit het app-slot. Kijk in de Humsienk-app.
+  - id: humsienk_melding_verbinding
+    alias: "Humsienk melding Modbus-verbinding weg"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.humsienk_soc
+        to: "unavailable"
+        for: "00:10:00"
+    actions:
+      - action: !secret humsienk_notify
+        data:
+          title: "Batterij: geen verbinding"
+          message: "HA leest de batterij al 10 minuten niet via de Waveshare."
+
+# Sturing zit niet in deze repo; dit package schrijft niets naar de batterij.

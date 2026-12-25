@@ -50,7 +50,7 @@ BMS-protocol (0xA09A), netnorm (0xA043), eilandbedrijf (0xA069).
 
 ## JSON-API van de wifimodule (TCP 8080)
 Eén client tegelijk: sluit de Humsienk-app. Alleen 2,4 GHz-wifi.
-`scripts/aecc_json.py <ip> get` leest deze energiemanager-registers:
+`scripts/aecc_json.py <ip> get` leest deze energiemanager-registers (de sturing schrijft alleen deze):
 
 | Register | Betekenis |
 |---|---|
@@ -78,3 +78,18 @@ Slotformaat, zoals de app een Troughs-plan schrijft:
 Let op als je zelf gaat sturen: met `3021 = 1` (AI) schrijft de cloud eigen plannen in de slots,
 ook met meer vermogen dan je lokale grens (StekkerDeal issue #36). Een modus wisselen wist alleen
 slot 3003; de rest blijft staan.
+
+## Wat de sturing schrijft
+
+| Register | `zelf` | `custom 0` | `dal HH:MM` |
+|---|---|---|---|
+| 3000 | 1 | 1 | 1 |
+| 3003 | leeg | leeg | `1,00:00,HH:MM,0,3500,1,0,0,0,100,12` |
+| 3004–3018 | leeg | leeg | leeg |
+| 3020 | 3 | 6 | 3 |
+| 3021 | 0 | 0 | 0 |
+| 3022 | 1 | 0 | 1 |
+| 3023 / 3024 | 12 / 100 | 12 / 100 | 12 / 100 |
+| 3039 | 800 | 800 | 800 |
+
+Leeg = `0,00:00,00:00,0,0,0,0,0,0,100,12`.

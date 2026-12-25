@@ -4,8 +4,8 @@
 # Registers volgens makstech/esphome-aecc, fonske/Voltdeer (rs485 stand alone) en de Lunergy Modbus TCP-handleiding
 #
 # FASE 1: ALLEEN LEZEN. Geen beschrijfbare Modbus-entiteiten (geen modbus switch/number/select).
-# Dit bestand schrijft NIETS naar de batterij. Het advies (laden / vasthouden / zelfverbruik) is
-# alleen informatie; sturing zit niet in deze repo.
+# Dit bestand schrijft NIETS naar de batterij. Sturing staat apart in humsienk_sturing.yaml
+# en gaat alleen via de JSON-API (slot 3003), nooit via Modbus.
 # Veiligheidsregels en registertabel: zie README.md en docs/registers.md.
 
 modbus:
@@ -287,6 +287,24 @@ template:
         state_class: measurement
         state: "{{ [0, states('sensor.humsienk_ac_laadvermogen') | int(0)] | max }}"
         availability: "{{ has_value('sensor.humsienk_ac_laadvermogen') }}"
+      # Netpoort 65034 positief = wat de batterij aan het huis levert (AC, na omzetverlies).
+      - name: "Humsienk leververmogen"
+        unique_id: humsienk_leververmogen
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: "{{ [0, states('sensor.humsienk_netvermogen') | int(0)] | max }}"
+        availability: "{{ has_value('sensor.humsienk_netvermogen') }}"
+      # RTE van stopcontact tot stopcontact deze week: geleverd aan huis / uit het net geladen.
+      # Zonder correctie voor SOC-verschil tussen begin en eind van de week.
+      - name: "Humsienk RTE week"
+        unique_id: humsienk_rte_week
+        unit_of_measurement: "%"
+        icon: mdi:battery-sync-outline
+        state: >
+          {{ (states('sensor.humsienk_week_geleverd') | float(0)
+              / states('sensor.humsienk_week_uit_net') | float(1) * 100) | round(1) }}
+        availability: "{{ states('sensor.humsienk_week_uit_net') | float(0) >= 1 }}"
 
   # --- Prijzen: EnergyZero vandaag + morgen (all-in incl. btw, per kwartier), elk uur opgehaald ---
   - triggers:
@@ -329,7 +347,7 @@ template:
             {% set m = morgen.prices if morgen is defined and morgen.prices is defined else [] %}
             {{ (vandaag.prices + m) | map(attribute='price') | map('round', 4) | list }}
 
-  # --- Advies: welke stand de sturing (fase 2) zou kiezen. Stuurt zelf NIETS. ---
+  # --- Advies: welke stand de sturing zou kiezen. Stuurt zelf NIETS. ---
   # laden        = dalslot, ca. 1,6 kW (goedkoopste kwartieren, alleen bij genoeg spreiding)
   # vasthouden   = custom 0 W (lading bewaren voor de piek)
   # zelfverbruik = batterij dekt zelf het huisverbruik via de HomeWizard P1 (max 800 W)
@@ -370,6 +388,9 @@ template:
           # laagste prijs van alle bekende uren (ook voorbije): daarvoor is de lading ingekocht
           laag: "{{ (p | min if geldig else 0) + opslag }}"
           hoog: "{{ (toekomst | max if geldig else 0) + opslag }}"
+          # gemiddelde inkoopprijs van de lading (sensor hieronder); onbekend -> laagste bekende prijs
+          inkoop: "{{ states('sensor.humsienk_inkoopprijs') | float(-1) }}"
+          basis: "{{ inkoop if inkoop >= 0 else laag }}"
           drempel_laden: >
             {{ ((toekomst | sort)[[n_laden, toekomst | count] | min - 1] + opslag)
                if geldig and n_laden > 0 else -999 }}
@@ -380,9 +401,23 @@ template:
             {% if not geldig %}zelfverbruik
             {% elif soc < 98 and nu <= drempel_laden and hoog >= nu / rendement + slijtage
                     and (not zon or markt_nu < 0) %}laden
-            {% elif nu >= drempel_ontladen and nu >= laag / rendement + slijtage %}zelfverbruik
+            {% elif nu >= drempel_ontladen and nu >= basis / rendement + slijtage %}zelfverbruik
             {% elif zon %}zelfverbruik
             {% else %}vasthouden{% endif %}
+          # Einde dalslot: einde van het aaneengesloten blok kwartieren <= drempel_laden, maar niet later dan
+          # de laadduur (n_laden kwartieren) en minstens 1 uur vanaf het begin van dit kwartier (de sturing
+          # stuurt elke 30 min opnieuw), uiterlijk 23:59 vandaag.
+          laad_eind: >
+            {% if geldig and n_laden > 0 %}
+              {% set ns = namespace(k=0, stop=false) %}
+              {% for x in toekomst %}
+                {% if not ns.stop and x + opslag <= drempel_laden %}{% set ns.k = ns.k + 1 %}
+                {% else %}{% set ns.stop = true %}{% endif %}
+              {% endfor %}
+              {% set stappen = [[ns.k, n_laden] | min, (60 / iv) | round(0, 'ceil') | int] | max %}
+              {% set eind = as_timestamp(start) + (i + stappen) * iv * 60 %}
+              {{ '23:59' if eind >= as_timestamp(today_at('23:59')) else eind | timestamp_custom('%H:%M') }}
+            {% else %}23:59{% endif %}
     sensor:
       - name: "Humsienk stand advies"
         unique_id: humsienk_stand_advies
@@ -395,6 +430,34 @@ template:
           kwartieren_laden: "{{ n_laden }}"
           kwartieren_ontladen: "{{ n_ontladen }}"
           prijzen_bekend: "{{ geldig }}"
+          inkoopprijs: "{{ basis | round(3) }}"
+          laad_eind: "{{ laad_eind | trim }}"
+
+  # --- Gemiddelde inkoopprijs van de lading (EUR per kWh uit het net) ---
+  # Bij elke stap van de teller "uit net geladen" weegt de prijs van dat moment mee naar de lading die
+  # er al in zat (SOC boven 12 %). Ontladen verandert de prijs niet; bij een lege batterij weegt de
+  # oude prijs vanzelf niet meer mee. Zonder laden blijft hij onbekend tot de eerste laadstap.
+  - triggers:
+      - trigger: state
+        entity_id: sensor.humsienk_energie_uit_net_geladen
+    sensor:
+      - name: "Humsienk inkoopprijs"
+        unique_id: humsienk_inkoopprijs
+        unit_of_measurement: "EUR/kWh"
+        icon: mdi:cash-check
+        state: >
+          {% set oud = this.state | float(none) %}
+          {% set vorige = this.attributes.get('teller') %}
+          {% set teller = trigger.to_state.state | float(-1) %}
+          {% set d = teller - vorige if vorige is number and teller >= vorige else 0 %}
+          {% set e = ([states('sensor.humsienk_soc') | float(0) - 12, 0] | max) / 100 * 7.68 / 0.94 %}
+          {% set e_voor = [e - d, 0] | max %}
+          {% set prijs = state_attr('sensor.humsienk_stand_advies', 'prijs_nu') | float(none) %}
+          {% if d > 0 and prijs is number %}
+            {{ (prijs if oud is none or e_voor + d <= 0 else (oud * e_voor + prijs * d) / (e_voor + d)) | round(4) }}
+          {% else %}{{ oud }}{% endif %}
+        attributes:
+          teller: "{{ trigger.to_state.state | float(0) }}"
 
 input_boolean:
   humsienk_zonmodus:
@@ -450,6 +513,28 @@ sensor:
     method: left
     max_sub_interval:
       minutes: 5
+  - platform: integration
+    source: sensor.humsienk_leververmogen
+    name: "Humsienk energie geleverd aan huis"
+    unique_id: humsienk_energie_geleverd_aan_huis
+    unit_prefix: k
+    round: 3
+    method: left
+    max_sub_interval:
+      minutes: 5
+
+# Weektellers voor de RTE; beide starten tegelijk en gaan maandag 00:00 terug naar 0.
+utility_meter:
+  humsienk_week_uit_net:
+    name: "Humsienk week uit net"
+    unique_id: humsienk_week_uit_net
+    source: sensor.humsienk_energie_uit_net_geladen
+    cycle: weekly
+  humsienk_week_geleverd:
+    name: "Humsienk week geleverd"
+    unique_id: humsienk_week_geleverd
+    source: sensor.humsienk_energie_geleverd_aan_huis
+    cycle: weekly
 
 # --- Meldingen (alleen berichten, bedient niets) ---
 # humsienk_notify in secrets.yaml, bijvoorbeeld notify.mobile_app_<telefoon>.
@@ -541,4 +626,4 @@ automation:
           title: "Batterij: geen verbinding"
           message: "HA leest de batterij al 10 minuten niet via de Waveshare."
 
-# Sturing zit niet in deze repo; dit package schrijft niets naar de batterij.
+# Sturing staat in packages/humsienk_sturing.yaml (los uit te rollen; hoofdschakelaar standaard uit).

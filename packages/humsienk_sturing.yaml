@@ -1,0 +1,157 @@
+# Humsienk NOVA – FASE 2: sturing vanuit HA
+#
+# Pas uitrollen als het leespakket een week stabiel draait EN je de EMS-configuratie hebt uitgelezen
+# en bewaard (script.humsienk_ems_uitlezen), zodat je je app-plannen kunt terugzetten. Zie README.md.
+#
+# Werking: HA kiest elk kwartier een van drie standen (sensor.humsienk_stand_advies uit
+# humsienk.yaml) en stuurt die ALLEEN via de JSON-API (scripts/aecc_json.py), nooit via Modbus:
+#   laden        -> aecc_json.py dal HH:MM    (dalslot zoals het app-plan, tot het einde van het
+#                                               goedkope blok; laadvermogen = laadstroom in de app,
+#                                               30 A = ca. 1,6 kW; HA kiest geen vermogen)
+#   vasthouden   -> aecc_json.py custom 0      (slot 3003 leeg: batterij doet niets)
+#   zelfverbruik -> aecc_json.py zelf          (batterij volgt zelf de HomeWizard P1, max 800 W)
+# Het slot houdt het vermogen zelf vast: valt HA weg, dan verandert er niets.
+# Een commando gaat alleen uit bij een standwissel, een waakhondmelding of elke 30 min opnieuw.
+# Sturing uitzetten = terug naar zelfverbruik (de batterij regelt zichzelf, zonder AI-planning).
+
+input_boolean:
+  humsienk_sturing:
+    name: "Humsienk sturing vanuit HA"
+    icon: mdi:battery-sync
+
+input_select:
+  humsienk_verzonden_stand:
+    name: "Humsienk verzonden stand"
+    icon: mdi:battery-arrow-up-outline
+    options:
+      - onbekend
+      - laden
+      - vasthouden
+      - zelfverbruik
+
+shell_command:
+  # Vaste commando's: HA kiest geen vermogen. Ontladen max 800 W; laden via het dalslot.
+  humsienk_ems_laden: "python3 /config/scripts/aecc_json.py {{ ip }} dal {{ eind }}"
+  humsienk_ems_vasthouden: "python3 /config/scripts/aecc_json.py {{ ip }} custom 0"
+  humsienk_ems_zelfverbruik: "python3 /config/scripts/aecc_json.py {{ ip }} zelf"
+
+script:
+  humsienk_stand_sturen:
+    alias: "Humsienk stand sturen"
+    description: "Stuurt laden, vasthouden of zelfverbruik naar de energiemanager (JSON-API, TCP 8080)."
+    mode: queued
+    max: 2
+    fields:
+      stand:
+        description: "laden, vasthouden of zelfverbruik"
+        required: true
+    sequence:
+      - condition: template
+        value_template: "{{ stand in ['laden', 'vasthouden', 'zelfverbruik'] }}"
+      - choose:
+          - conditions: "{{ stand == 'laden' }}"
+            sequence:
+              - action: shell_command.humsienk_ems_laden
+                data:
+                  ip: !secret humsienk_wifi_ip
+                  # einde van het goedkope blok (advies); aecc_json.py weigert alles behalve HH:MM
+                  eind: "{{ state_attr('sensor.humsienk_stand_advies', 'laad_eind') or '23:59' }}"
+                response_variable: r
+          - conditions: "{{ stand == 'vasthouden' }}"
+            sequence:
+              - action: shell_command.humsienk_ems_vasthouden
+                data:
+                  ip: !secret humsienk_wifi_ip
+                response_variable: r
+          - conditions: "{{ stand == 'zelfverbruik' }}"
+            sequence:
+              - action: shell_command.humsienk_ems_zelfverbruik
+                data:
+                  ip: !secret humsienk_wifi_ip
+                response_variable: r
+      - if:
+          - condition: template
+            value_template: "{{ r is defined and r.returncode == 0 }}"
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.humsienk_verzonden_stand
+            data:
+              option: "{{ stand }}"
+        else:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.humsienk_verzonden_stand
+            data:
+              option: onbekend
+          - action: persistent_notification.create
+            data:
+              title: "Humsienk: commando mislukt"
+              message: "Stand {{ stand }} niet verstuurd. {{ r.stderr if r is defined else '' }}"
+
+automation:
+  - id: humsienk_stand_volgen
+    alias: "Humsienk stand volgen"
+    description: "Stuurt de geadviseerde stand bij elke wissel en elke 30 minuten opnieuw."
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.humsienk_stand_advies
+      - trigger: state
+        entity_id: input_boolean.humsienk_sturing
+        to: "on"
+      - trigger: time_pattern
+        minutes: "/30"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.humsienk_sturing
+        state: "on"
+      - condition: template
+        value_template: "{{ states('sensor.humsienk_stand_advies') in ['laden', 'vasthouden', 'zelfverbruik'] }}"
+    actions:
+      - action: script.humsienk_stand_sturen
+        data:
+          stand: "{{ states('sensor.humsienk_stand_advies') }}"
+
+  - id: humsienk_waakhond
+    alias: "Humsienk waakhond"
+    description: "Stuurt de stand opnieuw als de batterij 5 minuten niet doet wat gevraagd is."
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: >
+          {{ is_state('input_select.humsienk_verzonden_stand', 'laden')
+             and states('sensor.humsienk_batterijvermogen') | float(0) > -100
+             and states('sensor.humsienk_soc') | float(100) < 97 }}
+        for: "00:15:00"     # laden pauzeert terecht zolang het huis boven de netgrens zit
+      - trigger: template
+        value_template: >
+          {{ is_state('input_select.humsienk_verzonden_stand', 'vasthouden')
+             and states('sensor.humsienk_batterijvermogen') | float(0) | abs > 100 }}
+        for: "00:05:00"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.humsienk_sturing
+        state: "on"
+    actions:
+      - action: logbook.log
+        data:
+          name: "Humsienk waakhond"
+          message: >
+            Batterij volgt stand {{ states('input_select.humsienk_verzonden_stand') }} niet
+            ({{ states('sensor.humsienk_batterijvermogen') }} W); opnieuw verstuurd.
+      - action: script.humsienk_stand_sturen
+        data:
+          stand: "{{ states('input_select.humsienk_verzonden_stand') }}"
+
+  - id: humsienk_sturing_uit
+    alias: "Humsienk sturing uit: terug naar zelfverbruik"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.humsienk_sturing
+        to: "off"
+    actions:
+      - action: script.humsienk_stand_sturen
+        data:
+          stand: zelfverbruik

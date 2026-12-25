@@ -28,6 +28,7 @@ def pakket_entiteiten():
         for soort in ("sensor", "binary_sensor"):
             ids |= {f"{soort}.{slug(s['name'])}" for s in blok.get(soort, [])}
     ids |= {f"sensor.{slug(s['name'])}" for s in pkg.get("sensor", [])}
+    ids |= {f"sensor.{k}" for k in pkg.get("utility_meter", {})}
     ids |= {f"input_boolean.{k}" for k in pkg.get("input_boolean", {})}
     ids |= {f"script.{k}" for k in pkg.get("script", {})}
     return ids

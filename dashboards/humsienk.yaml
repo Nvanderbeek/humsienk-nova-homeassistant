@@ -147,6 +147,9 @@ views:
           - type: tile
             entity: sensor.humsienk_energie_ontladen
             name: Ontladen (totaal)
+          - type: tile
+            entity: sensor.humsienk_rte_week
+            name: RTE deze week
           - type: statistics-graph
             title: Per dag (kWh)
             period: day
@@ -163,6 +166,8 @@ views:
                 name: In batterij
               - entity: sensor.humsienk_energie_ontladen
                 name: Uit batterij
+              - entity: sensor.humsienk_energie_geleverd_aan_huis
+                name: Naar huis
 
       - type: grid
         column_span: 3

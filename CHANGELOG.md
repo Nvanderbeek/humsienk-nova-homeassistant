@@ -1,0 +1,12 @@
+# Changelog
+
+## v0.2 (in test)
+- Sturing (optioneel, standaard uit): `packages/humsienk_sturing.yaml` met de standen laden / vasthouden /
+  zelfverbruik via de JSON-API.
+- `scripts/aecc_json.py`: `custom <watt>` (±800 W), `zelf`, `dal [HH:MM]`; nooit AI-planning, altijd slots
+  3004–3018 leeg.
+- Advies: eindtijd voor het dalslot (`laad_eind`) en ontladen op de gemiddelde inkoopprijs van de lading.
+- Leespakket: inkoopprijs, teller "geleverd aan huis" en RTE per week.
+
+## v0.1 (22-12-2026)
+- Leespakket (Modbus, alleen lezen), dashboard, EMS uitlezen, registertabel, tests en CI.

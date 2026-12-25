@@ -1,4 +1,4 @@
-"""Bewaakt dat het package alleen leest (zie README.md)."""
+"""Bewaakt de veiligheidsregels uit README.md in de packages."""
 import re
 from pathlib import Path
 
@@ -7,7 +7,8 @@ import yaml
 
 PACKAGES = Path(__file__).resolve().parent.parent / "packages"
 LEZEN = PACKAGES / "humsienk.yaml"
-ALL = [LEZEN]
+STUREN = PACKAGES / "humsienk_sturing.yaml"
+ALL = [LEZEN, STUREN]
 
 
 class Loader(yaml.SafeLoader):
@@ -29,7 +30,7 @@ def test_no_writable_modbus_entities():
 
 @pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
 def test_no_modbus_writes_at_all(path):
-    """Modbus blijft alleen-lezen."""
+    """Sturing gaat alleen via de JSON-API (slot 3003); Modbus blijft alleen-lezen."""
     text = path.read_text(encoding="utf-8")
     assert not re.search(r"modbus\.(write_register|write_coil)", text)
 
@@ -55,19 +56,36 @@ def test_input_numbers_bounded(path):
         assert n["min"] >= -800 and n["max"] <= 800
 
 
-SHELL = re.compile(r"^python3 /config/scripts/aecc_json\.py \{\{ ip \}\} get$")
+# dal: laden via een dalslot zonder vermogen; eindtijd mag (HH:MM,
+# door aecc_json.py gecontroleerd), een vermogen niet.
+SHELL = re.compile(
+    r"^python3 /config/scripts/aecc_json\.py \{\{ ip \}\} (get|zelf|dal|dal \{\{ eind \}\}|custom (-?\d+))$")
 
 
 @pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
-def test_shell_commands_only_get(path):
+def test_shell_commands_only_safe_json_actions(path):
     for name, cmd in (load(path).get("shell_command") or {}).items():
-        assert SHELL.match(cmd), f"{name}: onverwacht commando {cmd!r}"
+        m = SHELL.match(cmd)
+        assert m, f"{name}: onverwacht commando {cmd!r}"
+        if m.group(2) is not None:
+            assert abs(int(m.group(2))) <= 800, name
 
 
 def test_read_package_sends_no_control():
     """Het lees-package mag alleen 'get' aanroepen."""
     for cmd in load(LEZEN).get("shell_command", {}).values():
         assert cmd.endswith(" get")
+
+
+def test_sturing_off_by_default_and_gated():
+    data = load(STUREN)
+    assert "initial" not in data["input_boolean"]["humsienk_sturing"]
+    for auto in data["automation"]:
+        if auto["id"] == "humsienk_sturing_uit":
+            continue
+        conds = auto.get("conditions", [])
+        assert any(c.get("entity_id") == "input_boolean.humsienk_sturing" and c.get("state") == "on"
+                   for c in conds), auto["id"]
 
 
 def doorloop(knoop):
@@ -100,7 +118,7 @@ def test_energy_counters_read_only_sources():
 
 
 def test_low_soc_alert():
-    """Melding bij SOC < 9 % gedurende 5 minuten ."""
+    """Melding bij SOC < 9 % gedurende 5 minuten (app-slot 3003 heeft min SOC 3 %, 3023 = 10 %)."""
     auto = next(a for a in load(LEZEN)["automation"] if a["id"] == "humsienk_melding_soc_laag")
     trig = auto["triggers"][0]
     assert trig["entity_id"] == "sensor.humsienk_soc"
@@ -124,3 +142,11 @@ def test_settings_sensors_read_only_and_slow():
         if s["address"] in instellingen:
             assert s["input_type"] == "holding"
             assert s["scan_interval"] >= 600, s["name"]
+
+
+def test_rte_counters_read_only_sources():
+    """Weektellers voor de RTE tellen alleen de eigen kWh-tellers van dit package."""
+    meters = load(LEZEN)["utility_meter"]
+    assert {m["source"] for m in meters.values()} == {
+        "sensor.humsienk_energie_uit_net_geladen", "sensor.humsienk_energie_geleverd_aan_huis"}
+    assert {m["cycle"] for m in meters.values()} == {"weekly"}

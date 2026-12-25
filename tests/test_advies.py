@@ -53,13 +53,14 @@ ECHT_6_DEC = [0.41809, 0.4137, 0.40547, 0.39467, 0.39382, 0.39413, 0.39373, 0.40
 ECHT_START = datetime(2026, 12, 5, 23, 0, tzinfo=UTC)
 
 
-def run(prijzen, soc, uur, zon=False, interval=15, start=None):
+def run(prijzen, soc, uur, zon=False, interval=15, start=None, inkoop=None):
     entry, sensor = advies_entry()
     start = start or START
     now = start + timedelta(hours=uur, minutes=1)
     states = {
         "sensor.humsienk_soc": str(soc),
         "input_boolean.humsienk_zonmodus": "on" if zon else "off",
+        "sensor.humsienk_inkoopprijs": "unknown" if inkoop is None else str(inkoop),
     }
     attrs = {"prijzen": prijzen, "start": start.isoformat(sep=" ") if prijzen else None, "interval": interval}
 
@@ -78,7 +79,9 @@ def run(prijzen, soc, uur, zon=False, interval=15, start=None):
         state_attr=lambda e, a: attrs.get(a) if e == "sensor.humsienk_marktprijzen" else None,
         now=lambda: now,
         as_timestamp=as_timestamp,
+        today_at=lambda t: now.replace(hour=int(t[:2]), minute=int(t[3:]), second=0, microsecond=0),
     )
+    env.filters["timestamp_custom"] = lambda ts, fmt: datetime.fromtimestamp(ts, UTC).strftime(fmt)
     ctx = {}
     for name, tpl in entry["actions"][0]["variables"].items():
         ctx[name] = native(env.from_string(tpl).render(**ctx)) if isinstance(tpl, str) else tpl
@@ -194,3 +197,96 @@ def test_echte_kwartieren_laden_in_nacht_ontladen_in_piek():
     assert all(standen[q] == "zelfverbruik" for q in range(68, 72))
     # geen laden tijdens de middagpiek
     assert all(s != "laden" for s in standen[60:84])
+
+
+def test_laad_eind_volgt_laadduur():
+    """Dalslot eindigt na de laadduur (18 kwartieren vanaf 02:00), niet om 23:59."""
+    stand, ctx = run(winterdag(), soc=20, uur=2)
+    assert stand == "laden"
+    assert ctx["laad_eind"].strip() == "06:30"
+
+
+def test_laad_eind_einde_goedkoop_blok():
+    """Goedkoop 02:00-04:00 en 06:00-08:00, ertussen duurder: het eerste slot eindigt om 04:00, ook al
+    is de laadduur langer (14 kwartieren). Om 06:00 stuurt de sturing opnieuw laden met een nieuwe eindtijd."""
+    p = [0.30] * 96
+    p[8:16] = [0.10] * 8
+    p[24:32] = [0.10] * 8
+    p[72] = 0.45
+    stand, ctx = run(p, soc=40, uur=2)
+    assert stand == "laden"
+    assert ctx["laad_eind"].strip() == "04:00"
+
+
+def test_laad_eind_minstens_een_uur():
+    """Eén goedkoop kwartier: het slot loopt toch minstens een uur vanaf het begin van het kwartier."""
+    p = [0.30] * 96
+    p[8] = 0.10                      # 02:00-02:15
+    p[72] = 0.45                     # piek, zodat laden loont
+    stand, ctx = run(p, soc=95, uur=2)
+    assert stand == "laden"
+    assert ctx["laad_eind"].strip() == "03:00"
+
+
+def test_laad_eind_nooit_na_middernacht():
+    p = [0.30] * 92 + [0.10] * 4 + [0.30] * 96   # goedkoop 23:00-24:00, morgen duurder
+    p[96 + 72] = 0.45
+    stand, ctx = run(p, soc=90, uur=23)
+    assert stand == "laden"
+    assert ctx["laad_eind"].strip() == "23:59"
+
+
+def test_inkoopprijs_maakt_ontladen_mogelijk():
+    """25-12: goedkoop geladen (0,16), vandaag minimaal 0,233 en piek 0,304. Met de laagste prijs van
+    vandaag als basis blijft hij vasthouden; met de echte inkoopprijs levert hij in de piek."""
+    p = [0.233] * 68 + [0.304] * 12 + [0.26] * 16
+    assert run(p, soc=50, uur=17.5)[0] == "vasthouden"
+    assert run(p, soc=50, uur=17.5, inkoop=0.16)[0] == "zelfverbruik"
+
+
+def test_dure_inkoop_houdt_vast():
+    p = [0.233] * 68 + [0.304] * 12 + [0.26] * 16
+    assert run(p, soc=50, uur=17.5, inkoop=0.30)[0] == "vasthouden"
+
+
+def inkoop_entry():
+    for entry in yaml.load(PACKAGE.read_text(encoding="utf-8"), Loader=Loader)["template"]:
+        for s in entry.get("sensor", []):
+            if s["unique_id"] == "humsienk_inkoopprijs":
+                return s
+    raise AssertionError("inkoopprijs-sensor niet gevonden")
+
+
+class Staat:
+    def __init__(self, state, attributes=None):
+        self.state = state
+        self.attributes = attributes or {}
+
+
+def inkoop(oud, vorige, teller, soc, prijs):
+    env = jinja2.Environment()
+    env.globals.update(
+        states=lambda e: str(soc) if e == "sensor.humsienk_soc" else "unknown",
+        state_attr=lambda e, a: prijs if (e, a) == ("sensor.humsienk_stand_advies", "prijs_nu") else None,
+    )
+    s = inkoop_entry()
+    this = Staat(str(oud), {} if vorige is None else {"teller": vorige})
+    out = env.from_string(s["state"]).render(this=this, trigger={"to_state": Staat(str(teller))}).strip()
+    return None if out == "None" else float(out)
+
+
+def test_inkoopprijs_gewogen_gemiddelde():
+    # 18 % boven min-SOC = 1,47 kWh (AC), waarvan 1 kWh net geladen voor 0,30; rest stond op 0,16
+    assert inkoop(0.16, 10.0, 11.0, soc=30, prijs=0.30) == pytest.approx(0.255, abs=0.001)
+
+
+def test_inkoopprijs_ontladen_verandert_niets():
+    assert inkoop(0.16, 11.0, 11.0, soc=20, prijs=0.40) == 0.16
+
+
+def test_inkoopprijs_eerste_laadstap_neemt_prijs():
+    assert inkoop("unknown", 10.0, 10.5, soc=40, prijs=0.17) == 0.17
+
+
+def test_inkoopprijs_lege_batterij_vergeet_oude_prijs():
+    assert inkoop(0.30, 10.0, 10.1, soc=12, prijs=0.15) == pytest.approx(0.15)

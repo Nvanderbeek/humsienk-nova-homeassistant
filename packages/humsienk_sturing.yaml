@@ -93,19 +93,32 @@ automation:
   - id: humsienk_stand_volgen
     alias: "Humsienk stand volgen"
     description: "Stuurt de geadviseerde stand bij elke wissel en elke 30 minuten opnieuw."
-    mode: single
+    # queued (max 2): valt een standwissel samen met de halfuur-trigger, dan wacht de wissel tot de
+    # lopende run klaar is in plaats van te vervallen. Een derde gelijktijdige run vervalt stil.
+    mode: queued
+    max: 2
+    max_exceeded: silent
     triggers:
       - trigger: state
+        id: wissel
         entity_id: sensor.humsienk_stand_advies
+        to: ~                     # alleen bij een andere stand, niet bij gewijzigde attributen
       - trigger: state
+        id: aan
         entity_id: input_boolean.humsienk_sturing
         to: "on"
       - trigger: time_pattern
+        id: periodiek
         minutes: "/30"
     conditions:
       - condition: state
         entity_id: input_boolean.humsienk_sturing
         state: "on"
+      # een wissel die de halfuur-run al heeft verstuurd, niet nog een keer sturen
+      - condition: template
+        value_template: >
+          {{ trigger.id != 'wissel'
+             or states('sensor.humsienk_stand_advies') != states('input_select.humsienk_verzonden_stand') }}
       - condition: template
         value_template: "{{ states('sensor.humsienk_stand_advies') in ['laden', 'vasthouden', 'zelfverbruik'] }}"
     actions:

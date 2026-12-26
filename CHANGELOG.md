@@ -7,6 +7,8 @@
   3004–3018 leeg.
 - Advies: eindtijd voor het dalslot (`laad_eind`) en ontladen op de gemiddelde inkoopprijs van de lading.
 - Leespakket: inkoopprijs, teller "geleverd aan huis" en RTE per week.
+- Prijzen van morgen pas vanaf 14:00 (geen foutregels in de log), herkansing na middernacht.
+- Stand volgen alleen op echte standwissels; geen dubbele commando's.
 
 ## v0.1 (22-12-2026)
 - Leespakket (Modbus, alleen lezen), dashboard, EMS uitlezen, registertabel, tests en CI.

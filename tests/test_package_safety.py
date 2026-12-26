@@ -150,3 +150,24 @@ def test_rte_counters_read_only_sources():
     assert {m["source"] for m in meters.values()} == {
         "sensor.humsienk_energie_uit_net_geladen", "sensor.humsienk_energie_geleverd_aan_huis"}
     assert {m["cycle"] for m in meters.values()} == {"weekly"}
+
+
+def test_stand_volgen_geen_dubbele_commandos():
+    """Alleen echte standwissels triggeren (geen attribuutwijzigingen), wachtrij van max 2, stil bij meer,
+    en een wissel die al verstuurd is, gaat niet nog eens."""
+    auto = next(a for a in load(STUREN)["automation"] if a["id"] == "humsienk_stand_volgen")
+    assert auto["mode"] == "queued" and auto["max"] == 2 and auto["max_exceeded"] == "silent"
+    wissel = next(t for t in auto["triggers"] if t.get("id") == "wissel")
+    assert "to" in wissel and wissel["to"] is None
+    assert any("verzonden_stand" in c.get("value_template", "") for c in auto["conditions"])
+
+
+def test_prijzen_morgen_pas_vanaf_14_uur():
+    """Geen ERROR-regels in de log: de prijzen van morgen alleen na 14:00 opvragen."""
+    entry = next(e for e in load(LEZEN)["template"]
+                 if any(s.get("unique_id") == "humsienk_marktprijzen" for s in e.get("sensor", [])))
+    acties = entry["actions"]
+    assert acties[0]["variables"]["morgen"] == {}
+    blok = next(a for a in acties if "if" in a)
+    assert "now().hour >= 14" in blok["if"]
+    assert blok["then"][0]["action"] == "energyzero.get_energy_prices"

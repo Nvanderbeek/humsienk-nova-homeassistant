@@ -312,7 +312,14 @@ template:
         event: start
       - trigger: time_pattern
         minutes: "1"
+      # herkansing na middernacht: om 00:01 gaf de API twee keer een time-out (25 en 26-12); tot de
+      # volgende geslaagde run blijven de prijzen van gisteren + vandaag staan (het advies rekent dan
+      # vanaf start = gisteren, dat klopt nog tot 24:00)
+      - trigger: time
+        at: ["00:06:00", "00:16:00"]
     actions:
+      - variables:
+          morgen: {}                     # blijft leeg tot de prijzen van morgen er zijn
       - action: energyzero.get_energy_prices
         data:
           config_entry: !secret energyzero_entry_id
@@ -320,16 +327,22 @@ template:
           price_type: all_in     # standaard is 'market'; los van de instelling van de integratie
           interval: quarter      # standaard is 'hour'; los van de instelling van de integratie
         response_variable: vandaag
-      - action: energyzero.get_energy_prices
-        continue_on_error: true          # morgen staat er pas na ~14:00
-        data:
-          config_entry: !secret energyzero_entry_id
-          incl_vat: true
-          price_type: all_in
-          interval: quarter
-          start: "{{ (today_at() + timedelta(days=1)).isoformat() }}"
-          end: "{{ (today_at() + timedelta(days=1, hours=23, minutes=59)).isoformat() }}"
-        response_variable: morgen
+      # Morgen pas vragen vanaf 14:00: tot en met 13:01 gaf dit elke run een ERROR in de log
+      # ("No price data available"). Daarvoor blijft morgen leeg en bevat `prijzen` alleen vandaag.
+      - if: "{{ now().hour >= 14 }}"
+        then:
+          - action: energyzero.get_energy_prices
+            continue_on_error: true      # komt hij later dan 14:00, dan het volgende uur opnieuw
+            data:
+              config_entry: !secret energyzero_entry_id
+              incl_vat: true
+              price_type: all_in
+              interval: quarter
+              start: "{{ (today_at() + timedelta(days=1)).isoformat() }}"
+              end: "{{ (today_at() + timedelta(days=1, hours=23, minutes=59)).isoformat() }}"
+            response_variable: antwoord_morgen
+          - variables:
+              morgen: "{{ antwoord_morgen if antwoord_morgen is defined else {} }}"
     sensor:
       - name: "Humsienk marktprijzen"
         unique_id: humsienk_marktprijzen

@@ -290,3 +290,15 @@ def test_inkoopprijs_eerste_laadstap_neemt_prijs():
 
 def test_inkoopprijs_lege_batterij_vergeet_oude_prijs():
     assert inkoop(0.30, 10.0, 10.1, soc=12, prijs=0.15) == pytest.approx(0.15)
+
+
+def test_start_gisteren_na_timeout_om_middernacht():
+    """API-time-out om 00:01: de sensor houdt gisteren + vandaag vast (start = gisteren). Het advies moet
+    dan de kwartieren van vandaag gebruiken, niet die van gisteren."""
+    gisteren = [0.50] * 96                     # duur: zou nooit laden geven
+    vandaag = winterdag()
+    stand, ctx = run(gisteren + vandaag, soc=20, uur=24 + 2, start=START)
+    assert ctx["i"] == 96 + 8                  # 02:00 vandaag
+    assert ctx["toekomst"][0] == vandaag[8]
+    assert stand == "laden"
+    assert ctx["laad_eind"].strip() == "06:30"

@@ -37,7 +37,7 @@ MAX_SOC = 100        # 3024: niet laden op of boven deze SOC
 SLOT_REGS = [str(r) for r in range(3003, 3019)]   # 16 tijdslots
 READ_REGS = [3000, *range(3003, 3019), 3020, 3021, 3022, 3023, 3024, 3026, 3029, 3030, 3039]
 SLOT_OFF = f"0,00:00,00:00,0,0,0,0,0,0,{MAX_SOC},{MIN_SOC}"
-# Dalslot, opgebouwd als het app-plan uit docs/ems-backup/2026-12-16.json ("1,01:00,07:00,0,2000,1,...").
+# Dalslot, opgebouwd als het nachtplan uit de app ("1,01:00,07:00,0,2000,1,...").
 # Veld 5 is de grens voor de netafname van het hele huis (geen batterijvermogen), veld 6 = 1 Troughs.
 NETGRENS_W = 3500
 # overschot: dalslot met netgrens 0 W, dus geen netafname om te laden. Vast; niet instelbaar.

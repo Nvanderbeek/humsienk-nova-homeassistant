@@ -3,7 +3,7 @@
 # 9600 8N1 · slave 1 · gateway zonder opslag ("non-storage") · alle registers holding
 # Registers volgens makstech/esphome-aecc, fonske/Voltdeer (rs485 stand alone) en de Lunergy Modbus TCP-handleiding
 #
-# FASE 1: ALLEEN LEZEN. Geen beschrijfbare Modbus-entiteiten (geen modbus switch/number/select).
+# ALLEEN LEZEN. Geen beschrijfbare Modbus-entiteiten (geen modbus switch/number/select).
 # Dit bestand schrijft NIETS naar de batterij. Sturing staat apart in humsienk_sturing.yaml
 # en gaat alleen via de JSON-API (slot 3003), nooit via Modbus.
 # Veiligheidsregels en registertabel: zie README.md en docs/registers.md.

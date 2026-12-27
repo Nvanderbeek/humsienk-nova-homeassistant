@@ -1,6 +1,10 @@
 # Changelog
 
-## v0.2 (in test)
+## v0.2 (28-12-2026)
+Eerste versie met sturing. In ontwikkeling: volgt uit meer testen en meetdata over dynamisch laden en
+ontladen met de Humsienk, en het maximaal zelf verbruiken van de eigen opwek met het oog op het einde
+van de salderingsregeling.
+
 - Sturing (optioneel, standaard uit): `packages/humsienk_sturing.yaml` met de standen laden / vasthouden /
   zelfverbruik via de JSON-API.
 - `scripts/aecc_json.py`: `custom <watt>` (±800 W), `zelf`, `dal [HH:MM]`; nooit AI-planning, altijd slots

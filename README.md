@@ -10,9 +10,16 @@ RS485-naar-ethernet-gateway.
 > through the battery's local JSON API (TCP 8080), discharge capped at 800 W, cloud AI planning always off,
 > charge power left to the app. Register table: `docs/registers.md`.
 
-**Status:** het leespakket draait sinds december 2026 stabiel op één NOVA en **schrijft niets** naar de
-batterij. De sturing (`packages/humsienk_sturing.yaml`) is optioneel, staat standaard uit en draait sinds
-22-12-2026 op dezelfde NOVA.
+**Status (v0.2, 28-12-2026):** het leespakket draait sinds december 2026 stabiel op één NOVA en **schrijft
+niets** naar de batterij. De sturing (`packages/humsienk_sturing.yaml`) is optioneel, staat standaard uit en
+draait sinds 22-12-2026 op dezelfde NOVA.
+
+> **In ontwikkeling.** De sturing groeit mee met meer testen en meer meetdata: hoe de Humsienk reageert op
+> dynamisch laden en ontladen (dalslot, laadsnelheid, balanceren tot 100 %), en hoe je de eigen opwek
+> zoveel mogelijk zelf verbruikt in plaats van terug te leveren. Het doel is een batterij die klaar is
+> voor het **einde van de salderingsregeling (1-1-2027)**: terugleveren levert dan weinig meer op, dus
+> zonnestroom opslaan en goedkope uren benutten wordt belangrijker. Gedrag en instellingen kunnen per
+> versie nog veranderen; lees bij elke update de [CHANGELOG](CHANGELOG.md).
 
 ## Wat je krijgt
 - SOC, batterijvermogen, AC-laadvermogen uit het net, vermogen netpoort, noodstroom, PV, setpoint-terugmelding

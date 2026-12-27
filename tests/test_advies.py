@@ -346,3 +346,41 @@ def test_inkoopprijs_trigger_negeert_unavailable():
     trig = entry["triggers"][0]
     for veld in ("not_from", "not_to"):
         assert set(trig[veld]) == {"unknown", "unavailable"}
+
+
+def twee_dagen():
+    """27/28-12 vereenvoudigd: avond 1 € 0,27, nacht € 0,14, dag € 0,22, avond 2 € 0,32."""
+    p = []
+    for q in range(192):
+        h = q // 4
+        if h < 7 or 24 <= h < 31:
+            p.append(0.14)
+        elif 15 <= h < 20:
+            p.append(0.27)
+        elif 39 <= h < 44:
+            p.append(0.32)
+        else:
+            p.append(0.22)
+    return p
+
+
+def test_ontladen_als_de_nacht_erna_weer_vol_kan():
+    """Avond 1 leveren: de batterij kan in de nacht weer helemaal vol vóór de duurdere avond 2."""
+    stand, ctx = run(twee_dagen(), soc=55, uur=17, inkoop=0.14)
+    assert stand == "zelfverbruik"
+    assert ctx["herlaad"] == (24 - 17) * 4               # begin van de nacht, gezien vanaf nu
+    assert ctx["drempel_ontladen"] <= 0.27
+
+
+def test_vasthouden_zonder_herlaadblok():
+    """Alleen de prijzen van vandaag (morgen nog onbekend): geen herlaadblok, gedrag als voorheen."""
+    p = [0.14 if q < 28 else 0.27 if 60 <= q < 80 else 0.32 if q >= 80 else 0.22 for q in range(96)]
+    stand, ctx = run(p, soc=30, uur=17, inkoop=0.14)
+    assert ctx["herlaad"] == 0
+    assert stand == "vasthouden"                          # bewaart de lading voor 20-24 u (€ 0,32)
+
+
+def test_herlaadblok_niet_bij_verspreide_goedkope_kwartieren():
+    """Goedkope kwartieren verspreid over de dag zijn geen herlaadblok: daarin kan hij niet vol."""
+    p = [0.27 if 15 <= q // 4 < 20 else 0.14 if q >= 96 and q % 4 == 0 else 0.30 for q in range(192)]
+    assert run(p, soc=55, uur=17, inkoop=0.14)[1]["herlaad"] == 0

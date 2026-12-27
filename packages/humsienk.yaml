@@ -413,8 +413,30 @@ template:
           drempel_laden: >
             {{ ((toekomst | sort)[[n_laden, toekomst | count] | min - 1] + opslag)
                if geldig and n_laden > 0 else -999 }}
+          # Herlaadmoment: begin van het eerstvolgende goedkope blok waarin de batterij weer helemaal vol kan
+          # (n_vol goedkoopste kwartieren, alle binnen 8 uur vanaf dat begin, en zo goedkoop dat nu leveren
+          # en dan bijkopen loont: grens / rendement + slijtage <= prijs nu). De lading die er nu in zit
+          # hoeft alleen de dure kwartieren tot dat moment te dekken; wat daarna komt, betaalt de volgende
+          # lading (27-12: vasthouden voor de piek van 28-12, terwijl de batterij er in de nacht weer vol kon).
+          # Geen zo'n blok in zicht (prijzen van morgen nog onbekend, of goedkope kwartieren verspreid): 0 =
+          # alle bekende prijzen, zoals voorheen.
+          n_vol: "{{ ((100 - min_soc) / 100 * 7.68 / (laadtempo * uur) + 0.999) | int if geldig else 0 }}"
+          herlaad: >
+            {% set ns = namespace(h=0) %}
+            {% if geldig and n_vol > 0 and toekomst | count > n_vol %}
+              {% set grens = (toekomst | sort)[n_vol - 1] %}
+              {% set venster = (480 / iv) | int %}
+              {% for j in range(1, toekomst | count) %}
+                {% if ns.h == 0 and toekomst[j] <= grens and grens / rendement + slijtage <= markt_nu
+                      and toekomst[j:j + venster] | select('le', grens) | list | count >= n_vol %}
+                  {% set ns.h = j %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}{{ ns.h }}
           drempel_ontladen: >
-            {{ ((toekomst | sort(reverse=true))[[n_ontladen, toekomst | count] | min - 1] + opslag)
+            {% set h = herlaad | int(0) %}
+            {% set reeks = toekomst[:h] if h > 0 else toekomst %}
+            {{ ((reeks | sort(reverse=true))[[n_ontladen, reeks | count] | min - 1] + opslag)
                if geldig and n_ontladen > 0 else 999 }}
           stand: >
             {% if not geldig %}zelfverbruik
@@ -448,6 +470,10 @@ template:
           drempel_ontladen: "{{ drempel_ontladen | round(3) }}"
           kwartieren_laden: "{{ n_laden }}"
           kwartieren_ontladen: "{{ n_ontladen }}"
+          # tot wanneer de huidige lading de dure kwartieren dekt (begin volgende volle laadblok)
+          herlaad_vanaf: >
+            {% set h = herlaad | int(0) %}
+            {{ (as_timestamp(start) + (i + h) * iv * 60) | timestamp_custom('%d-%m %H:%M') if h > 0 else 'onbekend' }}
           prijzen_bekend: "{{ geldig }}"
           inkoopprijs: "{{ basis | round(3) }}"
           laad_eind: "{{ laad_eind | trim }}"

@@ -10,6 +10,7 @@
 - Prijzen van morgen pas vanaf 14:00 (geen foutregels in de log), herkansing na middernacht.
 - Stand volgen alleen op echte standwissels; geen dubbele commando's.
 - Periodieke verzending op :07/:37; een mislukt commando wordt na 15 s één keer herhaald.
+- Ontladen tot het herlaadmoment: geen lading bewaren voor een piek na de volgende goedkope laadnacht (attribuut `herlaad_vanaf`).
 - Inkoopprijs robuust bij herstart/reload: geen sprong door een tijdelijk unavailable teller.
 - Krap dalslot (`slottempo`), zodat de EMS op de laadstroomgrens laadt; laden door tot 100 % (balanceren).
 

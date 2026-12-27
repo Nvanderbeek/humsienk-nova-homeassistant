@@ -60,8 +60,9 @@ lokale JSON-API van de wifimodule (TCP 8080). Modbus blijft alleen-lezen.
   Je app-plannen verdwijnen dus zodra de sturing aangaat: bewaar ze eerst met `script.humsienk_ems_uitlezen`.
 - Ontladen alleen in de duurste kwartieren en alleen als het loont:
   `prijs >= inkoopprijs / 0,85 + € 0,03` (rondgangverlies en slijtage).
-- Het dalslot eindigt aan het einde van het goedkope blok: de EMS verdeelt het laden over de rest van
-  het slot, dus een slot tot 23:59 laadt traag (gezien: ~0,47 kW).
+- De EMS verdeelt het laden over de rest van het dalslot: een ruim slot laadt traag (gezien ~0,47 kW bij
+  een slot tot 23:59, ~1,15 kW bij een slot dat telkens opschoof). Daarom wordt het slot krap berekend
+  (`slottempo` 2,5 kW) en elke 30 min verlengd zolang het advies laden blijft; laden gaat door tot 100 %.
 
 Pas aan op je eigen situatie:
 - `NETGRENS_W` in `scripts/aecc_json.py` (3500 W): grens voor de netafname van het **hele huis** tijdens laden.

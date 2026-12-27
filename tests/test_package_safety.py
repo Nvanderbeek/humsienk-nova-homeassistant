@@ -153,13 +153,27 @@ def test_rte_counters_read_only_sources():
 
 
 def test_stand_volgen_geen_dubbele_commandos():
-    """Alleen echte standwissels triggeren (geen attribuutwijzigingen), wachtrij van max 2, stil bij meer,
-    en een wissel die al verstuurd is, gaat niet nog eens."""
+    """Alleen echte standwissels triggeren (geen attribuutwijzigingen), wachtrij van max 2, stil bij meer.
+    De controle op 'al verstuurd' en 'laatste verzending < 10 min' staat in de acties (bij uitvoering),
+    niet in de voorwaarden (die gelden al bij de trigger, vóór de wachtrij)."""
     auto = next(a for a in load(STUREN)["automation"] if a["id"] == "humsienk_stand_volgen")
     assert auto["mode"] == "queued" and auto["max"] == 2 and auto["max_exceeded"] == "silent"
     wissel = next(t for t in auto["triggers"] if t.get("id") == "wissel")
     assert "to" in wissel and wissel["to"] is None
-    assert any("verzonden_stand" in c.get("value_template", "") for c in auto["conditions"])
+    periodiek = [t for t in auto["triggers"] if t.get("id") == "periodiek"]
+    assert sorted(t["minutes"] for t in periodiek) == ["37", "7"]
+    check = auto["actions"][0]
+    assert check["condition"] == "template"
+    assert "verzonden_stand" in check["value_template"] and "last_triggered" in check["value_template"]
+    assert auto["actions"][1]["action"] == "script.humsienk_stand_sturen"
+
+
+def test_sturen_hooguit_twee_pogingen():
+    """Bij een mislukt commando één herhaling na 15 s, nooit meer."""
+    seq = load(STUREN)["script"]["humsienk_stand_sturen"]["sequence"]
+    rep = next(stap["repeat"] for stap in seq if "repeat" in stap)
+    assert "repeat.index >= 2" in rep["until"]
+    assert rep["sequence"][0]["then"][0]["delay"] == "00:00:15"
 
 
 def test_prijzen_morgen_pas_vanaf_14_uur():

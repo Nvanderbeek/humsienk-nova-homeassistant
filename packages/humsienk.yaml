@@ -380,6 +380,11 @@ template:
           rendement: 0.85       # rondgang laden + ontladen
           slijtage: 0.03        # EUR/kWh: ~EUR 1.077 / (6000 cycli x 7,68 kWh x 0,9)
           laadtempo: 1.4        # kW in de batterij; laadstroom app 30 A = ca. 1,6 kW AC, min verlies/pauzes
+          # kW waarmee de eindtijd van het dalslot wordt berekend: bewust hoger dan de batterij haalt. De EMS
+          # verdeelt het laden over de rest van het slot (24-12, 27-12: ~1,0-1,2 kW bij een ruim slot); met
+          # een krap slot laadt hij op de laadstroomgrens. De sturing verlengt het slot elke 30 min zolang het
+          # advies laden blijft (SOC < 100 en prijs <= drempel_laden).
+          slottempo: 2.5
           verbruik: 0.8         # kW ontlaadtempo; gemeten huisverbruik 17-21 u 1,43 kW (15-12), batterij max 0,8
           min_soc: 12           # gelijk aan MIN_SOC in scripts/aecc_json.py
           # Afgeleid:
@@ -393,6 +398,7 @@ template:
           geldig: "{{ toekomst | count > 0 and soc >= 0 }}"
           uur: "{{ iv / 60 }}"
           n_laden: "{{ ((100 - soc) / 100 * 7.68 / (laadtempo * uur) + 0.999) | int if geldig else 0 }}"
+          n_slot: "{{ ((100 - soc) / 100 * 7.68 / (slottempo * uur) + 0.999) | int if geldig else 0 }}"
           n_ontladen: >
             {{ (([soc - min_soc, 0] | max) / 100 * 7.68 * 0.94 / (verbruik * uur) + 0.999) | int
                if geldig else 0 }}
@@ -412,14 +418,14 @@ template:
                if geldig and n_ontladen > 0 else 999 }}
           stand: >
             {% if not geldig %}zelfverbruik
-            {% elif soc < 98 and nu <= drempel_laden and hoog >= nu / rendement + slijtage
+            {% elif soc < 100 and nu <= drempel_laden and hoog >= nu / rendement + slijtage
                     and (not zon or markt_nu < 0) %}laden
             {% elif nu >= drempel_ontladen and nu >= basis / rendement + slijtage %}zelfverbruik
             {% elif zon %}zelfverbruik
             {% else %}vasthouden{% endif %}
           # Einde dalslot: einde van het aaneengesloten blok kwartieren <= drempel_laden, maar niet later dan
-          # de laadduur (n_laden kwartieren) en minstens 1 uur vanaf het begin van dit kwartier (de sturing
-          # stuurt elke 30 min opnieuw), uiterlijk 23:59 vandaag.
+          # de krappe laadduur (n_slot kwartieren, met slottempo) en minstens 1 uur vanaf het begin van dit
+          # kwartier (de sturing stuurt elke 30 min opnieuw), uiterlijk 23:59 vandaag.
           laad_eind: >
             {% if geldig and n_laden > 0 %}
               {% set ns = namespace(k=0, stop=false) %}
@@ -427,7 +433,7 @@ template:
                 {% if not ns.stop and x + opslag <= drempel_laden %}{% set ns.k = ns.k + 1 %}
                 {% else %}{% set ns.stop = true %}{% endif %}
               {% endfor %}
-              {% set stappen = [[ns.k, n_laden] | min, (60 / iv) | round(0, 'ceil') | int] | max %}
+              {% set stappen = [[ns.k, n_slot] | min, (60 / iv) | round(0, 'ceil') | int] | max %}
               {% set eind = as_timestamp(start) + (i + stappen) * iv * 60 %}
               {{ '23:59' if eind >= as_timestamp(today_at('23:59')) else eind | timestamp_custom('%H:%M') }}
             {% else %}23:59{% endif %}

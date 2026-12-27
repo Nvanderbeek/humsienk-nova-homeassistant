@@ -48,30 +48,44 @@ script:
     sequence:
       - condition: template
         value_template: "{{ stand in ['laden', 'vasthouden', 'zelfverbruik'] }}"
-      - choose:
-          - conditions: "{{ stand == 'laden' }}"
-            sequence:
-              - action: shell_command.humsienk_ems_laden
-                data:
-                  ip: !secret humsienk_wifi_ip
-                  # einde van het goedkope blok (advies); aecc_json.py weigert alles behalve HH:MM
-                  eind: "{{ state_attr('sensor.humsienk_stand_advies', 'laad_eind') or '23:59' }}"
-                response_variable: r
-          - conditions: "{{ stand == 'vasthouden' }}"
-            sequence:
-              - action: shell_command.humsienk_ems_vasthouden
-                data:
-                  ip: !secret humsienk_wifi_ip
-                response_variable: r
-          - conditions: "{{ stand == 'zelfverbruik' }}"
-            sequence:
-              - action: shell_command.humsienk_ems_zelfverbruik
-                data:
-                  ip: !secret humsienk_wifi_ip
-                response_variable: r
+      - variables:
+          gelukt: false
+          fout: ""
+      # Hooguit twee pogingen: de wifimodule bedient één client tegelijk en gaf 27-12 een time-out op
+      # een commando 5 s na het vorige. Na 15 s opnieuw proberen; pas daarna "onbekend" en een melding.
+      - repeat:
+          sequence:
+            - if: "{{ repeat.index > 1 }}"
+              then:
+                - delay: "00:00:15"
+            - choose:
+                - conditions: "{{ stand == 'laden' }}"
+                  sequence:
+                    - action: shell_command.humsienk_ems_laden
+                      data:
+                        ip: !secret humsienk_wifi_ip
+                        # einde van het goedkope blok (advies); aecc_json.py weigert alles behalve HH:MM
+                        eind: "{{ state_attr('sensor.humsienk_stand_advies', 'laad_eind') or '23:59' }}"
+                      response_variable: r
+                - conditions: "{{ stand == 'vasthouden' }}"
+                  sequence:
+                    - action: shell_command.humsienk_ems_vasthouden
+                      data:
+                        ip: !secret humsienk_wifi_ip
+                      response_variable: r
+                - conditions: "{{ stand == 'zelfverbruik' }}"
+                  sequence:
+                    - action: shell_command.humsienk_ems_zelfverbruik
+                      data:
+                        ip: !secret humsienk_wifi_ip
+                      response_variable: r
+            - variables:
+                gelukt: "{{ r is defined and r.returncode == 0 }}"
+                fout: "{{ r.stderr if r is defined else '' }}"
+          until: "{{ gelukt or repeat.index >= 2 }}"
       - if:
           - condition: template
-            value_template: "{{ r is defined and r.returncode == 0 }}"
+            value_template: "{{ gelukt }}"
         then:
           - action: input_select.select_option
             target:
@@ -87,7 +101,7 @@ script:
           - action: persistent_notification.create
             data:
               title: "Humsienk: commando mislukt"
-              message: "Stand {{ stand }} niet verstuurd. {{ r.stderr if r is defined else '' }}"
+              message: "Stand {{ stand }} niet verstuurd (2 pogingen). {{ fout }}"
 
 automation:
   - id: humsienk_stand_volgen
@@ -107,21 +121,33 @@ automation:
         id: aan
         entity_id: input_boolean.humsienk_sturing
         to: "on"
+      # :07 en :37, buiten de kwartiergrenzen waarop het advies wisselt (27-12 09:00: wissel en halfuur-run
+      # tegelijk, tweede commando 5 s later gaf een time-out)
       - trigger: time_pattern
         id: periodiek
-        minutes: "/30"
+        minutes: "7"
+      - trigger: time_pattern
+        id: periodiek
+        minutes: "37"
     conditions:
       - condition: state
         entity_id: input_boolean.humsienk_sturing
         state: "on"
-      # een wissel die de halfuur-run al heeft verstuurd, niet nog een keer sturen
-      - condition: template
-        value_template: >
-          {{ trigger.id != 'wissel'
-             or states('sensor.humsienk_stand_advies') != states('input_select.humsienk_verzonden_stand') }}
       - condition: template
         value_template: "{{ states('sensor.humsienk_stand_advies') in ['laden', 'vasthouden', 'zelfverbruik'] }}"
     actions:
+      # Pas hier controleren, niet bij de voorwaarden: die worden al bij de trigger beoordeeld, dus vóór
+      # een run die in de wachtrij staat de vorige heeft afgewacht.
+      # - wissel: alleen als die stand nog niet verstuurd is;
+      # - periodiek: alleen als de stand afwijkt, of de laatste verzending minstens 10 min geleden is;
+      # - aan: altijd.
+      - condition: template
+        value_template: >
+          {% set advies = states('sensor.humsienk_stand_advies') %}
+          {% set anders = advies != states('input_select.humsienk_verzonden_stand') %}
+          {% set laatst = state_attr('script.humsienk_stand_sturen', 'last_triggered') %}
+          {% set lang_geleden = laatst is none or (now() - laatst).total_seconds() >= 600 %}
+          {{ trigger.id == 'aan' or anders or (trigger.id == 'periodiek' and lang_geleden) }}
       - action: script.humsienk_stand_sturen
         data:
           stand: "{{ states('sensor.humsienk_stand_advies') }}"

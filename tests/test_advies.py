@@ -199,11 +199,13 @@ def test_echte_kwartieren_laden_in_nacht_ontladen_in_piek():
     assert all(s != "laden" for s in standen[60:84])
 
 
-def test_laad_eind_volgt_laadduur():
-    """Dalslot eindigt na de laadduur (18 kwartieren vanaf 02:00), niet om 23:59."""
+def test_laad_eind_volgt_krappe_laadduur():
+    """Dalslot eindigt na de krappe laadduur (6,1 kWh / 2,5 kW = 10 kwartieren vanaf 02:00), niet om 23:59
+    en niet na de echte laadduur (18 kwartieren): zo laadt de EMS op de laadstroomgrens."""
     stand, ctx = run(winterdag(), soc=20, uur=2)
     assert stand == "laden"
-    assert ctx["laad_eind"].strip() == "06:30"
+    assert ctx["n_laden"] == 18
+    assert ctx["laad_eind"].strip() == "04:30"
 
 
 def test_laad_eind_einde_goedkoop_blok():
@@ -301,4 +303,19 @@ def test_start_gisteren_na_timeout_om_middernacht():
     assert ctx["i"] == 96 + 8                  # 02:00 vandaag
     assert ctx["toekomst"][0] == vandaag[8]
     assert stand == "laden"
-    assert ctx["laad_eind"].strip() == "06:30"
+    assert ctx["laad_eind"].strip() == "04:30"
+
+
+def test_laden_tot_100_procent():
+    """Balanceren: in een goedkoop blok doorladen tot 100 %, niet stoppen bij 98 %."""
+    assert run(winterdag(), soc=98, uur=3)[0] == "laden"
+    assert run(winterdag(), soc=99, uur=3)[0] == "laden"
+    assert run(winterdag(), soc=100, uur=3)[0] != "laden"
+
+
+def test_slot_verlengt_bij_trage_lading():
+    """Laadt hij trager dan gepland, dan geeft het volgende commando (30 min later) een nieuw, later einde
+    zolang het goedkope blok loopt."""
+    eerst = run(winterdag(), soc=20, uur=2)[1]["laad_eind"].strip()
+    later = run(winterdag(), soc=26, uur=2.5)[1]["laad_eind"].strip()
+    assert later > eerst

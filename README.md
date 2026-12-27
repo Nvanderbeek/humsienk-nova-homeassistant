@@ -122,9 +122,7 @@ pytest -q
 Met `input_boolean.humsienk_overschot_laden` aan stuurt de sturing bij vasthouden `aecc_json.py overschot`
 in plaats van `custom 0`: een Troughs-slot 00:00-23:59 zonder vermogen en met netgrens huis 0 W. Dat laadt
 alleen wat anders teruggeleverd wordt en ontlaadt niet. **Onbevestigd** of 0 W op elke firmware "geen
-netafname" betekent. Test eerst met de hand, op een moment met teruglevering en de app dicht:
-
-1. `python3 /config/scripts/aecc_json.py <ip> overschot`;
-2. 10 min kijken: laden uit het net (65032) ~0 W, P1 naar ~0 W, batterijvermogen licht negatief;
-3. valt de zon weg: batterijvermogen ~0 W (pauze), niet ontladen;
-4. laadt hij uit het net of ontlaadt hij: direct `aecc_json.py <ip> custom 0` en de schakelaar uit laten.
+netafname" betekent. Daarom bewaakt `automation.humsienk_bewaker_overschot` het: laadt de batterij 2 min
+uit het net (laadvermogen > 100 W en P1 > 100 W) of ontlaadt hij (> 100 W), dan gaat de schakelaar uit
+en stuurt de sturing `custom 0`, met een logboekregel en een melding. Vul daarvoor
+`humsienk_p1_vermogen` in `secrets.yaml` in (zie `secrets.yaml.example`).

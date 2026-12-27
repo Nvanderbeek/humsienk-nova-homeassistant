@@ -10,6 +10,7 @@
 - Prijzen van morgen pas vanaf 14:00 (geen foutregels in de log), herkansing na middernacht.
 - Stand volgen alleen op echte standwissels; geen dubbele commando's.
 - Periodieke verzending op :07/:37; een mislukt commando wordt na 15 s één keer herhaald.
+- Bewaker zon-overschot: schakelaar uit bij laden uit het net of ontladen (nieuw secret `humsienk_p1_vermogen`).
 - Nieuw commando `overschot` (dalslot, netgrens 0 W): bij vasthouden zon-overschot laden zonder ontladen; schakelaar `input_boolean.humsienk_overschot_laden`, standaard uit.
 - Ontladen tot het herlaadmoment: geen lading bewaren voor een piek na de volgende goedkope laadnacht (attribuut `herlaad_vanaf`).
 - Inkoopprijs robuust bij herstart/reload: geen sprong door een tijdelijk unavailable teller.

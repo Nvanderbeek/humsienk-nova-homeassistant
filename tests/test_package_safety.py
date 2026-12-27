@@ -202,4 +202,21 @@ def test_overschot_standaard_uit_en_alleen_bij_vasthouden():
     assert "stand == 'vasthouden'" in tak["conditions"] and "humsienk_overschot_laden" in tak["conditions"]
     hond = next(a for a in pkg["automation"] if a["id"] == "humsienk_waakhond")
     vast = next(t for t in hond["triggers"] if "'vasthouden'" in t["value_template"])
-    assert "p > 100 if" in vast["value_template"]
+    assert "not is_state('input_boolean.humsienk_overschot_laden', 'on')" in vast["value_template"]
+
+
+def test_bewaker_overschot_schakelt_alleen_uit():
+    """De bewaker zet bij laden uit het net of ontladen (2 min) de schakelaar uit, logt en meldt.
+    Hij schrijft niets naar de batterij: geen shell_command, geen script, geen Modbus."""
+    auto = next(a for a in load(STUREN)["automation"] if a["id"] == "humsienk_bewaker_overschot")
+    ids = {t["id"] for t in auto["triggers"]}
+    assert ids == {"net", "ontladen"}
+    assert all(t["for"] == "00:02:00" and t["above"] == 100 for t in auto["triggers"])
+    p1 = [t for t in auto["triggers"] if t["entity_id"] == "<secret:humsienk_p1_vermogen>"]
+    assert p1 and p1[0]["id"] == "net"
+    vw = {(c.get("entity_id"), c.get("state")) for c in auto["conditions"]}
+    assert ("input_boolean.humsienk_overschot_laden", "on") in vw
+    assert ("input_select.humsienk_verzonden_stand", "vasthouden") in vw
+    acties = [k.get("action") for k in doorloop(auto["actions"]) if k.get("action")]
+    assert acties == ["input_boolean.turn_off", "logbook.log", "<secret:humsienk_notify>"]
+    assert auto["actions"][0]["target"]["entity_id"] == "input_boolean.humsienk_overschot_laden"

@@ -20,7 +20,8 @@ input_boolean:
   humsienk_sturing:
     name: "Humsienk sturing vanuit HA"
     icon: mdi:battery-sync
-  # Standaard uit. Pas aanzetten na de handtest in README.md ("Zon-overschot bij vasthouden").
+  # Standaard uit. Mag aan zonder handtest: de bewaker hieronder zet hem uit als het slot uit het net
+  # laadt of ontlaadt (README.md, "Zon-overschot bij vasthouden").
   humsienk_overschot_laden:
     name: "Humsienk zon-overschot laden bij vasthouden"
     icon: mdi:solar-power-variant
@@ -185,9 +186,10 @@ automation:
         for: "00:15:00"     # laden pauzeert terecht zolang het huis boven de netgrens zit
       - trigger: template
         value_template: >
-          {% set p = states('sensor.humsienk_batterijvermogen') | float(0) %}
+          {# met zon-overschot aan gaat de bewaker voor: die zet overschot uit, daarna geldt dit weer #}
           {{ is_state('input_select.humsienk_verzonden_stand', 'vasthouden')
-             and (p > 100 if is_state('input_boolean.humsienk_overschot_laden', 'on') else p | abs > 100) }}
+             and not is_state('input_boolean.humsienk_overschot_laden', 'on')
+             and states('sensor.humsienk_batterijvermogen') | float(0) | abs > 100 }}
         for: "00:05:00"
     conditions:
       - condition: state
@@ -203,6 +205,71 @@ automation:
       - action: script.humsienk_stand_sturen
         data:
           stand: "{{ states('input_select.humsienk_verzonden_stand') }}"
+
+  # Bewaker zon-overschot: vervangt de handtest. Doet het dalslot met netgrens 0 W (aecc_json.py overschot)
+  # iets anders dan alleen overschot laden, dan gaat de schakelaar uit; de trigger 'overschot' van
+  # stand volgen stuurt dan custom 0. Schrijft zelf niets naar de batterij.
+  - id: humsienk_bewaker_overschot
+    alias: "Humsienk bewaker zon-overschot"
+    mode: single
+    triggers:
+      # (a) laden uit het net: batterij laadt (AC) terwijl het huis afneemt
+      - trigger: numeric_state
+        id: net
+        entity_id: sensor.humsienk_ac_laadvermogen
+        above: 100
+        for: "00:02:00"
+      - trigger: numeric_state
+        id: net
+        entity_id: !secret humsienk_p1_vermogen
+        above: 100
+        for: "00:02:00"
+      # (b) ontladen
+      - trigger: numeric_state
+        id: ontladen
+        entity_id: sensor.humsienk_batterijvermogen
+        above: 100
+        for: "00:02:00"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.humsienk_sturing
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.humsienk_overschot_laden
+        state: "on"
+      - condition: state
+        entity_id: input_select.humsienk_verzonden_stand
+        state: vasthouden
+      - condition: or
+        conditions:
+          - condition: trigger
+            id: ontladen
+          - condition: and
+            conditions:
+              - condition: numeric_state
+                entity_id: sensor.humsienk_ac_laadvermogen
+                above: 100
+              - condition: numeric_state
+                entity_id: !secret humsienk_p1_vermogen
+                above: 100
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.humsienk_overschot_laden
+      - action: logbook.log
+        data:
+          name: "Humsienk bewaker zon-overschot"
+          message: >
+            Overschot uitgezet ({{ 'laden uit het net' if trigger.id == 'net' else 'ontladen' }}):
+            laden uit net {{ states('sensor.humsienk_ac_laadvermogen') }} W,
+            batterij {{ states('sensor.humsienk_batterijvermogen') }} W, SOC {{ states('sensor.humsienk_soc') }} %.
+      - action: !secret humsienk_notify
+        data:
+          title: "Batterij: zon-overschot uitgezet"
+          message: >
+            Het overschot-slot deed iets anders dan alleen overschot laden
+            ({{ 'laden uit het net' if trigger.id == 'net' else 'ontladen' }},
+            batterij {{ states('sensor.humsienk_batterijvermogen') }} W). Terug naar gewoon vasthouden.
 
   - id: humsienk_sturing_uit
     alias: "Humsienk sturing uit: terug naar zelfverbruik"

@@ -265,15 +265,17 @@ class Staat:
         self.attributes = attributes or {}
 
 
-def inkoop(oud, vorige, teller, soc, prijs):
+def inkoop(oud, vorige, teller, soc, prijs, bekend=True, attribuut=False):
+    advies = {"prijs_nu": prijs, "prijzen_bekend": bekend}
     env = jinja2.Environment()
     env.globals.update(
         states=lambda e: str(soc) if e == "sensor.humsienk_soc" else "unknown",
-        state_attr=lambda e, a: prijs if (e, a) == ("sensor.humsienk_stand_advies", "prijs_nu") else None,
+        state_attr=lambda e, a: advies.get(a) if e == "sensor.humsienk_stand_advies" else None,
     )
     s = inkoop_entry()
     this = Staat(str(oud), {} if vorige is None else {"teller": vorige})
-    out = env.from_string(s["state"]).render(this=this, trigger={"to_state": Staat(str(teller))}).strip()
+    tpl = s["attributes"]["teller"] if attribuut else s["state"]
+    out = env.from_string(tpl).render(this=this, trigger={"to_state": Staat(str(teller))}).strip()
     return None if out == "None" else float(out)
 
 
@@ -319,3 +321,28 @@ def test_slot_verlengt_bij_trage_lading():
     eerst = run(winterdag(), soc=20, uur=2)[1]["laad_eind"].strip()
     later = run(winterdag(), soc=26, uur=2.5)[1]["laad_eind"].strip()
     assert later > eerst
+
+
+def test_inkoopprijs_negeert_sprong_na_reload():
+    """27-12: na een reload stond de teller op 0 en kwam er ~54 kWh 'nieuwe lading' bij; zo'n stap telt niet."""
+    assert inkoop(0.122, 0.0, 54.3, soc=60, prijs=0.25) == 0.122
+    assert inkoop(0.122, 10.0, 11.2, soc=60, prijs=0.25) == 0.122       # > 1 kWh in één stap
+
+
+def test_inkoopprijs_zonder_prijzen_telt_niet():
+    """27-12 13:14: prijzen nog niet geladen (prijs_nu 0,000): de stap telt niet mee."""
+    assert inkoop(0.122, 10.0, 10.2, soc=60, prijs=0.0, bekend=False) == 0.122
+
+
+def test_teller_alleen_geldige_waarde():
+    assert inkoop(0.122, 10.0, 10.2, soc=60, prijs=0.2, attribuut=True) == 10.2
+    assert inkoop(0.122, 10.0, "unavailable", soc=60, prijs=0.2, attribuut=True) == 10.0
+
+
+def test_inkoopprijs_trigger_negeert_unavailable():
+    pkg = yaml.load(PACKAGE.read_text(encoding="utf-8"), Loader=Loader)
+    entry = next(e for e in pkg["template"]
+                 if any(s.get("unique_id") == "humsienk_inkoopprijs" for s in e.get("sensor", [])))
+    trig = entry["triggers"][0]
+    for veld in ("not_from", "not_to"):
+        assert set(trig[veld]) == {"unknown", "unavailable"}

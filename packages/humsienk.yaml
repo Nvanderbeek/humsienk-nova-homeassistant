@@ -456,9 +456,16 @@ template:
   # Bij elke stap van de teller "uit net geladen" weegt de prijs van dat moment mee naar de lading die
   # er al in zat (SOC boven 12 %). Ontladen verandert de prijs niet; bij een lege batterij weegt de
   # oude prijs vanzelf niet meer mee. Zonder laden blijft hij onbekend tot de eerste laadstap.
+  # Robuust bij reload/herstart (27-12: teller even unavailable -> 0 -> sprong van ~54 kWh -> prijs_nu):
+  # - overgangen van/naar unknown/unavailable triggeren niet;
+  # - de teller wordt alleen met een geldige waarde bijgewerkt;
+  # - een stap > 1 kWh (bij 1,6 kW en updates om de paar minuten onmogelijk) telt niet mee;
+  # - zonder geldige prijzen (prijzen_bekend) telt een stap niet mee.
   - triggers:
       - trigger: state
         entity_id: sensor.humsienk_energie_uit_net_geladen
+        not_from: ["unknown", "unavailable"]
+        not_to: ["unknown", "unavailable"]
     sensor:
       - name: "Humsienk inkoopprijs"
         unique_id: humsienk_inkoopprijs
@@ -467,16 +474,20 @@ template:
         state: >
           {% set oud = this.state | float(none) %}
           {% set vorige = this.attributes.get('teller') %}
-          {% set teller = trigger.to_state.state | float(-1) %}
-          {% set d = teller - vorige if vorige is number and teller >= vorige else 0 %}
+          {% set teller = trigger.to_state.state | float(none) %}
+          {% set d = teller - vorige if teller is number and vorige is number and teller >= vorige else 0 %}
           {% set e = ([states('sensor.humsienk_soc') | float(0) - 12, 0] | max) / 100 * 7.68 / 0.94 %}
           {% set e_voor = [e - d, 0] | max %}
+          {% set bekend = state_attr('sensor.humsienk_stand_advies', 'prijzen_bekend') in [true, 'True', 'true'] %}
           {% set prijs = state_attr('sensor.humsienk_stand_advies', 'prijs_nu') | float(none) %}
-          {% if d > 0 and prijs is number %}
+          {% if 0 < d <= 1 and bekend and prijs is number %}
             {{ (prijs if oud is none or e_voor + d <= 0 else (oud * e_voor + prijs * d) / (e_voor + d)) | round(4) }}
           {% else %}{{ oud }}{% endif %}
         attributes:
-          teller: "{{ trigger.to_state.state | float(0) }}"
+          # alleen een geldige tellerstand overnemen, anders de vorige houden
+          teller: >
+            {% set t = trigger.to_state.state | float(none) %}
+            {{ t if t is number else this.attributes.get('teller') }}
 
 input_boolean:
   humsienk_zonmodus:

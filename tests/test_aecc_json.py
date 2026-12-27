@@ -120,3 +120,24 @@ def test_dal_with_end_time(fake_server, monkeypatch):
     assert info["3021"] == "0" and info["3039"] == "800"
     for reg in range(3004, 3019):
         assert info[str(reg)].startswith("0,"), reg
+
+
+def test_overschot_is_troughs_slot_zonder_netafname(fake_server, monkeypatch):
+    """overschot: dalslot de hele dag, vermogen 0 en netgrens 0 W; AI uit, 3039 = 800, slots 2-16 leeg."""
+    run(monkeypatch, "overschot")
+    info = fake_server[0]["SetControlInfo"]
+    assert info["3020"] == "3" and info["3022"] == "1" and info["3021"] == "0"
+    assert info["3039"] == "800"
+    slot = info["3003"].split(",")
+    assert slot[0] == "1" and slot[1:3] == ["00:00", "23:59"]
+    assert slot[3] == "0" and slot[4] == "0" and slot[5] == "1"
+    assert slot[9] == "100" and int(slot[10]) >= 10
+    for reg in range(3004, 3019):
+        assert info[str(reg)].startswith("0,"), reg
+
+
+@pytest.mark.parametrize("arg", ["800", "-800", "05:45"])
+def test_overschot_weigert_argumenten(arg):
+    r = subprocess.run([sys.executable, str(SCRIPT), "127.0.0.1", "overschot", arg],
+                       capture_output=True, text=True, check=False)
+    assert r.returncode != 0 and "geen argumenten" in r.stderr

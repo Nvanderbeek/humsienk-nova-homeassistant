@@ -1,4 +1,4 @@
-# Humsienk NOVA – FASE 2: sturing vanuit HA
+# Humsienk NOVA – sturing vanuit HA
 #
 # Pas uitrollen als het leespakket een week stabiel draait EN je de EMS-configuratie hebt uitgelezen
 # en bewaard (script.humsienk_ems_uitlezen), zodat je je app-plannen kunt terugzetten. Zie README.md.
@@ -9,6 +9,8 @@
 #                                               goedkope blok; laadvermogen = laadstroom in de app,
 #                                               30 A = ca. 1,6 kW; HA kiest geen vermogen)
 #   vasthouden   -> aecc_json.py custom 0      (slot 3003 leeg: batterij doet niets)
+#                   of aecc_json.py overschot  (met input_boolean.humsienk_overschot_laden aan: dalslot met
+#                                               netgrens 0 W, laadt alleen zon-overschot, ontlaadt niet)
 #   zelfverbruik -> aecc_json.py zelf          (batterij volgt zelf de HomeWizard P1, max 800 W)
 # Het slot houdt het vermogen zelf vast: valt HA weg, dan verandert er niets.
 # Een commando gaat alleen uit bij een standwissel, een waakhondmelding of elke 30 min opnieuw.
@@ -18,6 +20,10 @@ input_boolean:
   humsienk_sturing:
     name: "Humsienk sturing vanuit HA"
     icon: mdi:battery-sync
+  # Standaard uit. Pas aanzetten na de handtest in README.md ("Zon-overschot bij vasthouden").
+  humsienk_overschot_laden:
+    name: "Humsienk zon-overschot laden bij vasthouden"
+    icon: mdi:solar-power-variant
 
 input_select:
   humsienk_verzonden_stand:
@@ -33,6 +39,7 @@ shell_command:
   # Vaste commando's: HA kiest geen vermogen. Ontladen max 800 W; laden via het dalslot.
   humsienk_ems_laden: "python3 /config/scripts/aecc_json.py {{ ip }} dal {{ eind }}"
   humsienk_ems_vasthouden: "python3 /config/scripts/aecc_json.py {{ ip }} custom 0"
+  humsienk_ems_overschot: "python3 /config/scripts/aecc_json.py {{ ip }} overschot"
   humsienk_ems_zelfverbruik: "python3 /config/scripts/aecc_json.py {{ ip }} zelf"
 
 script:
@@ -66,6 +73,12 @@ script:
                         ip: !secret humsienk_wifi_ip
                         # einde van het goedkope blok (advies); aecc_json.py weigert alles behalve HH:MM
                         eind: "{{ state_attr('sensor.humsienk_stand_advies', 'laad_eind') or '23:59' }}"
+                      response_variable: r
+                - conditions: "{{ stand == 'vasthouden' and is_state('input_boolean.humsienk_overschot_laden', 'on') }}"
+                  sequence:
+                    - action: shell_command.humsienk_ems_overschot
+                      data:
+                        ip: !secret humsienk_wifi_ip
                       response_variable: r
                 - conditions: "{{ stand == 'vasthouden' }}"
                   sequence:
@@ -121,6 +134,11 @@ automation:
         id: aan
         entity_id: input_boolean.humsienk_sturing
         to: "on"
+      # overschot aan/uit: vasthouden opnieuw sturen met het andere commando
+      - trigger: state
+        id: overschot
+        entity_id: input_boolean.humsienk_overschot_laden
+        to: ~
       # :07 en :37, buiten de kwartiergrenzen waarop het advies wisselt (27-12 09:00: wissel en halfuur-run
       # tegelijk, tweede commando 5 s later gaf een time-out)
       - trigger: time_pattern
@@ -140,14 +158,16 @@ automation:
       # een run die in de wachtrij staat de vorige heeft afgewacht.
       # - wissel: alleen als die stand nog niet verstuurd is;
       # - periodiek: alleen als de stand afwijkt, of de laatste verzending minstens 10 min geleden is;
-      # - aan: altijd.
+      # - aan: altijd;
+      # - overschot (schakelaar zon-overschot om): alleen als het advies vasthouden is.
       - condition: template
         value_template: >
           {% set advies = states('sensor.humsienk_stand_advies') %}
           {% set anders = advies != states('input_select.humsienk_verzonden_stand') %}
           {% set laatst = state_attr('script.humsienk_stand_sturen', 'last_triggered') %}
           {% set lang_geleden = laatst is none or (now() - laatst).total_seconds() >= 600 %}
-          {{ trigger.id == 'aan' or anders or (trigger.id == 'periodiek' and lang_geleden) }}
+          {{ trigger.id == 'aan' or (trigger.id == 'overschot' and advies == 'vasthouden')
+             or (trigger.id != 'overschot' and anders) or (trigger.id == 'periodiek' and lang_geleden) }}
       - action: script.humsienk_stand_sturen
         data:
           stand: "{{ states('sensor.humsienk_stand_advies') }}"
@@ -165,8 +185,9 @@ automation:
         for: "00:15:00"     # laden pauzeert terecht zolang het huis boven de netgrens zit
       - trigger: template
         value_template: >
+          {% set p = states('sensor.humsienk_batterijvermogen') | float(0) %}
           {{ is_state('input_select.humsienk_verzonden_stand', 'vasthouden')
-             and states('sensor.humsienk_batterijvermogen') | float(0) | abs > 100 }}
+             and (p > 100 if is_state('input_boolean.humsienk_overschot_laden', 'on') else p | abs > 100) }}
         for: "00:05:00"
     conditions:
       - condition: state

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Minimale client voor de JSON-API van een AECC-batterij (Humsienk NOVA) op TCP 8080.
 
-Bewust beperkt: alleen vier acties, met vaste registers en een harde grens van 800 W.
+Bewust beperkt: alleen vijf acties, met vaste registers en een harde grens van 800 W.
   aecc_json.py <ip> get              lees de energiemanager-instellingen en alle 16 slots (verandert niets)
   aecc_json.py <ip> custom <watt>    custom-modus, slot 1 (3003) op <watt> (+ ontladen, - laden), cap 800 W
   aecc_json.py <ip> zelf             zelfverbruik ZONDER AI-planning (3021 = 0, 3022 = 1)
@@ -11,6 +11,9 @@ Bewust beperkt: alleen vier acties, met vaste registers en een harde grens van 8
                                      de laadstroom uit de app (bijv. 30 A ≈ 1,6 kW); HA kiest nooit
                                      een laadvermogen. De EMS verdeelt het laden over de rest van het slot
                                      (gezien 24-12): een vroege eindtijd laadt sneller, tot de laadstroom.
+  aecc_json.py <ip> overschot        als dal, maar slot 00:00-23:59 met netgrens huis 0 W: laadt alleen
+                                     van zon-overschot (wat anders het net op gaat) en ontlaadt niet
+                                     (een Troughs-slot laadt alleen). Geen argumenten, geen vermogen.
 
 Bij custom en zelf worden slots 2-16 (3004-3018) altijd leeggemaakt: een cloudplan dat daar
 achterblijft kan anders met eigen vermogen (gezien: 2000 W) en eigen SOC-grenzen blijven lopen
@@ -34,10 +37,11 @@ MAX_SOC = 100        # 3024: niet laden op of boven deze SOC
 SLOT_REGS = [str(r) for r in range(3003, 3019)]   # 16 tijdslots
 READ_REGS = [3000, *range(3003, 3019), 3020, 3021, 3022, 3023, 3024, 3026, 3029, 3030, 3039]
 SLOT_OFF = f"0,00:00,00:00,0,0,0,0,0,0,{MAX_SOC},{MIN_SOC}"
-# Dalslot, opgebouwd als een Troughs-plan uit de app ("1,01:00,07:00,0,2000,1,...").
-# NETGRENS_W is de grens voor de netafname van het hele huis tijdens laden: pas aan op je aansluiting.
+# Dalslot, opgebouwd als het app-plan uit docs/ems-backup/2026-12-16.json ("1,01:00,07:00,0,2000,1,...").
 # Veld 5 is de grens voor de netafname van het hele huis (geen batterijvermogen), veld 6 = 1 Troughs.
 NETGRENS_W = 3500
+# overschot: dalslot met netgrens 0 W, dus geen netafname om te laden. Vast; niet instelbaar.
+OVERSCHOT_NETGRENS_W = 0
 EINDTIJD = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -46,6 +50,11 @@ def slot_dal(eind="23:59"):
     if not EINDTIJD.match(eind) or eind == "00:00":
         sys.exit("dal neemt alleen een eindtijd HH:MM (00:01-23:59), geen vermogen")
     return f"1,00:00,{eind},0,{NETGRENS_W},1,0,0,0,{MAX_SOC},{MIN_SOC}"
+
+
+def slot_overschot():
+    """Troughs-slot de hele dag, zonder vermogen en zonder netafname: alleen zon-overschot laden."""
+    return f"1,00:00,23:59,0,{OVERSCHOT_NETGRENS_W},1,0,0,0,{MAX_SOC},{MIN_SOC}"
 
 
 def send(ip, body):
@@ -105,10 +114,15 @@ def main():
             "3023": str(MIN_SOC), "3024": str(MAX_SOC), "3039": str(CAP_W),
             **cleared_slots()}}
 
-    elif action == "dal":
-        if len(sys.argv) > 4:
-            sys.exit("dal neemt alleen een eindtijd HH:MM, geen vermogen: dat staat in de app")
-        slot = slot_dal(sys.argv[3]) if len(sys.argv) == 4 else slot_dal()
+    elif action in ("dal", "overschot"):
+        if action == "overschot":
+            if len(sys.argv) != 3:
+                sys.exit("overschot neemt geen argumenten: geen vermogen, geen tijd")
+            slot = slot_overschot()
+        else:
+            if len(sys.argv) > 4:
+                sys.exit("dal neemt alleen een eindtijd HH:MM, geen vermogen: dat staat in de app")
+            slot = slot_dal(sys.argv[3]) if len(sys.argv) == 4 else slot_dal()
         body = {"Set": "Energycontrolparameters", "SetControlInfo": {
             "3000": "1", "3020": "3", "3021": "0", "3022": "1",
             "3026": "0", "3029": "1", "3030": "0",
@@ -116,7 +130,7 @@ def main():
             **cleared_slots(slot)}}
 
     else:
-        sys.exit(f"onbekende actie '{action}' (toegestaan: get, custom, zelf, dal)")
+        sys.exit(f"onbekende actie '{action}' (toegestaan: get, custom, zelf, dal, overschot)")
 
     print(send(ip, body))
 

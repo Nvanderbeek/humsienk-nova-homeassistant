@@ -58,8 +58,10 @@ def test_input_numbers_bounded(path):
 
 # dal: laden via een dalslot zonder vermogen; eindtijd mag (HH:MM,
 # door aecc_json.py gecontroleerd), een vermogen niet.
+# overschot: vast dalslot met netgrens 0 W, zonder argumenten.
 SHELL = re.compile(
-    r"^python3 /config/scripts/aecc_json\.py \{\{ ip \}\} (get|zelf|dal|dal \{\{ eind \}\}|custom (-?\d+))$")
+    r"^python3 /config/scripts/aecc_json\.py \{\{ ip \}\} "
+    r"(get|zelf|overschot|dal|dal \{\{ eind \}\}|custom (-?\d+))$")
 
 
 @pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
@@ -185,3 +187,19 @@ def test_prijzen_morgen_pas_vanaf_14_uur():
     blok = next(a for a in acties if "if" in a)
     assert "now().hour >= 14" in blok["if"]
     assert blok["then"][0]["action"] == "energyzero.get_energy_prices"
+
+
+def test_overschot_standaard_uit_en_alleen_bij_vasthouden():
+    """Zon-overschot laden: eigen schakelaar zonder 'initial' (dus uit tot de handtest), alleen in de
+    tak vasthouden, en de waakhond keurt laden van overschot bij vasthouden niet af (alleen ontladen)."""
+    pkg = load(STUREN)
+    b = pkg["input_boolean"]["humsienk_overschot_laden"]
+    assert "initial" not in b
+    seq = pkg["script"]["humsienk_stand_sturen"]["sequence"]
+    rep = next(stap["repeat"] for stap in seq if "repeat" in stap)
+    keuze = next(stap["choose"] for stap in rep["sequence"] if "choose" in stap)
+    tak = next(c for c in keuze if "humsienk_ems_overschot" in str(c["sequence"]))
+    assert "stand == 'vasthouden'" in tak["conditions"] and "humsienk_overschot_laden" in tak["conditions"]
+    hond = next(a for a in pkg["automation"] if a["id"] == "humsienk_waakhond")
+    vast = next(t for t in hond["triggers"] if "'vasthouden'" in t["value_template"])
+    assert "p > 100 if" in vast["value_template"]

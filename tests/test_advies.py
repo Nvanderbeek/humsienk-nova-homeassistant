@@ -102,13 +102,19 @@ def test_vasthouden_overdag_als_vol():
 
 
 def test_overdag_bijladen_voor_piek_als_het_loont():
-    # 90 %: 0,29 laden om op 0,39 te ontladen loont (0,29 / 0,85 + 0,03 = 0,37)
-    assert run(winterdag(), soc=90, uur=11)[0] == "laden"
+    # 90 %: 0,29 laden om op 0,42 te ontladen loont (0,29 / 0,80 + 0,03 = 0,3925)
+    p = [0.42 if 17 <= q // 4 < 20 else x for q, x in enumerate(winterdag())]
+    assert run(p, soc=90, uur=11)[0] == "laden"
+
+
+def test_overdag_niet_bijladen_bij_te_kleine_spreiding():
+    # winterdag: 0,29 laden voor een piek van 0,39 loont bij rendement 0,80 net niet (0,3925 > 0,39)
+    assert run(winterdag(), soc=90, uur=11)[0] == "vasthouden"
 
 
 def test_overdag_vasthouden_als_bijladen_niet_loont():
     p = [0.26 if q < 24 else 0.33 if q < 68 or q >= 80 else 0.39 for q in range(96)]
-    # dag 0,33; 0,33 / 0,85 + 0,03 = 0,42 > piek 0,39
+    # dag 0,33; 0,33 / 0,80 + 0,03 = 0,4425 > piek 0,39
     assert run(p, soc=90, uur=11)[0] == "vasthouden"
 
 
@@ -121,7 +127,7 @@ def test_vlakke_prijzen_niet_laden():
 
 
 def test_kleine_spreiding_niet_laden():
-    # 0,26 vs 0,30: 0,26 / 0,85 + 0,03 = 0,336 > 0,30
+    # 0,26 vs 0,30: 0,26 / 0,80 + 0,03 = 0,355 > 0,30
     p = [0.26 if q < 24 else 0.30 for q in range(96)]
     assert run(p, soc=20, uur=2)[0] != "laden"
 
@@ -147,11 +153,11 @@ def test_altijd_geldige_stand(uur):
 
 
 @pytest.mark.parametrize(("lokaal_uur", "soc", "verwacht"), [
-    (4, 20, "laden"),           # 04:00, 0,394: goedkoopste uren; piek 0,528 >= 0,394 / 0,85 + 0,03
-    (17, 90, "zelfverbruik"),   # 17:00, 0,527: piek
+    (4, 20, "laden"),           # 04:00, 0,394: goedkoopste uren; piek 0,528 >= 0,394 / 0,80 + 0,03 = 0,5225
+    (17, 90, "zelfverbruik"),   # 17:00, 0,527 >= 0,5225: piek
     (10, 100, "vasthouden"),    # 10:00, vol
-    (20, 80, "zelfverbruik"),   # 20:00, 0,510 >= 0,494
-    (21, 80, "vasthouden"),     # 21:00, 0,479 < 0,394 / 0,85 + 0,03 = 0,494
+    (20, 80, "vasthouden"),     # 20:00, 0,510 < 0,5225 (bij 0,85 nog zelfverbruik: >= 0,494)
+    (21, 80, "vasthouden"),     # 21:00, 0,479 < 0,394 / 0,80 + 0,03 = 0,5225
 ])
 def test_echte_uurprijzen_6_december(lokaal_uur, soc, verwacht):
     # index 0 = 00:00 lokaal (5-12 23:00 UTC)
@@ -191,7 +197,7 @@ def test_echte_kwartieren_laden_in_nacht_ontladen_in_piek():
     assert geladen and ontladen
     # gemiddeld loont het: laadprijs / rendement + slijtage onder de gemiddelde ontlaadprijs
     gem = sum(geladen) / len(geladen)
-    assert gem / 0.85 + 0.03 <= sum(ontladen) / len(ontladen)
+    assert gem / 0.80 + 0.03 <= sum(ontladen) / len(ontladen)
     # laden alleen onder het daggemiddelde
     assert max(geladen) < sum(p) / len(p)
     # piek 17:00-18:00 lokaal (kwartier 68-71) wordt gedekt

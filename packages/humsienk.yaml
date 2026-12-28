@@ -377,7 +377,7 @@ template:
       - variables:
           # Instelbaar (pas aan in YAML):
           opslag: 0             # EUR/kWh bovenop de EnergyZero-prijs; 0 want price_type all_in
-          rendement: 0.85       # rondgang laden + ontladen
+          rendement: 0.80       # rondgang laden + ontladen; 0,80 = behoudend (gemeten ~0,80-0,88)
           slijtage: 0.03        # EUR/kWh: ~EUR 1.077 / (6000 cycli x 7,68 kWh x 0,9)
           # kW waarmee het aantal laadkwartieren wordt gepland. Bewust onder wat 30 A kan (~1,55 kW in de
           # batterij): zo kiest het advies een iets langer goedkoop blok en laadt de EMS rustiger (28-12: 30075

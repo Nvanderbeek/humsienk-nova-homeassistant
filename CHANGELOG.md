@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.1 (28-12-2026)
+- Rustiger laden: `laadtempo` 1,2 en `slottempo` 1,6 (was 2,5), zodat de interne temperatuur (30075) ruim
+  onder 65 °C blijft; temperatuurrem: bij 30075 >= 62 °C wordt het dalslot ruimer berekend.
+
 ## v0.2 (28-12-2026)
 Eerste versie met sturing. In ontwikkeling: volgt uit meer testen en meetdata over dynamisch laden en
 ontladen met de Humsienk, en het maximaal zelf verbruiken van de eigen opwek met het oog op het einde

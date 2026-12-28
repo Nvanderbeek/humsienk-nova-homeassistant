@@ -53,7 +53,7 @@ ECHT_6_DEC = [0.41809, 0.4137, 0.40547, 0.39467, 0.39382, 0.39413, 0.39373, 0.40
 ECHT_START = datetime(2026, 12, 5, 23, 0, tzinfo=UTC)
 
 
-def run(prijzen, soc, uur, zon=False, interval=15, start=None, inkoop=None):
+def run(prijzen, soc, uur, zon=False, interval=15, start=None, inkoop=None, temp=None):
     entry, sensor = advies_entry()
     start = start or START
     now = start + timedelta(hours=uur, minutes=1)
@@ -61,6 +61,7 @@ def run(prijzen, soc, uur, zon=False, interval=15, start=None, inkoop=None):
         "sensor.humsienk_soc": str(soc),
         "input_boolean.humsienk_zonmodus": "on" if zon else "off",
         "sensor.humsienk_inkoopprijs": "unknown" if inkoop is None else str(inkoop),
+        "sensor.humsienk_temperatuur_3": "unknown" if temp is None else str(temp),
     }
     attrs = {"prijzen": prijzen, "start": start.isoformat(sep=" ") if prijzen else None, "interval": interval}
 
@@ -200,12 +201,26 @@ def test_echte_kwartieren_laden_in_nacht_ontladen_in_piek():
 
 
 def test_laad_eind_volgt_krappe_laadduur():
-    """Dalslot eindigt na de krappe laadduur (6,1 kWh / 2,5 kW = 10 kwartieren vanaf 02:00), niet om 23:59
-    en niet na de echte laadduur (18 kwartieren): zo laadt de EMS op de laadstroomgrens."""
+    """Dalslot eindigt na de slotduur (6,1 kWh / 1,6 kW = 16 kwartieren vanaf 02:00), niet om 23:59 en niet
+    na de geplande laadduur (6,1 kWh / 1,2 kW = 21 kwartieren). De EMS haalt ~80 % van het slottempo:
+    ~1,3 kW, rustiger dan de volle laadstroom (28-12: 30075 64,6 °C bij ~1,65 kW)."""
     stand, ctx = run(winterdag(), soc=20, uur=2)
     assert stand == "laden"
-    assert ctx["n_laden"] == 18
-    assert ctx["laad_eind"].strip() == "04:30"
+    assert ctx["n_laden"] == 21
+    assert ctx["n_slot"] == 16
+    assert ctx["laad_eind"].strip() == "06:00"
+
+
+def test_temperatuurrem_maakt_slot_ruimer():
+    """30075 >= 62 °C: slot berekend met slottempo_warm (1,2 kW), dus later einde en rustiger laden;
+    niet voorbij het blok kwartieren <= drempel_laden."""
+    p = [0.10 if 4 <= q < 16 else 0.39 for q in range(96)]      # goedkoop 01:00-04:00
+    koel = run(p, soc=70, uur=1)[1]
+    warm = run(p, soc=70, uur=1, temp=62)[1]
+    assert koel["warm"] is False and warm["warm"] is True
+    assert warm["n_slot"] > koel["n_slot"]
+    assert warm["laad_eind"].strip() > koel["laad_eind"].strip()
+    assert warm["laad_eind"].strip() <= "04:00"
 
 
 def test_laad_eind_einde_goedkoop_blok():
@@ -305,7 +320,7 @@ def test_start_gisteren_na_timeout_om_middernacht():
     assert ctx["i"] == 96 + 8                  # 02:00 vandaag
     assert ctx["toekomst"][0] == vandaag[8]
     assert stand == "laden"
-    assert ctx["laad_eind"].strip() == "04:30"
+    assert ctx["laad_eind"].strip() == "06:00"
 
 
 def test_laden_tot_100_procent():

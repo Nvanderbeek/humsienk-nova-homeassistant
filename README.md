@@ -23,6 +23,13 @@ draait sinds 22-12-2026 op dezelfde NOVA.
 > Elke nieuwe versie in de changelog wordt automatisch een [release](../../releases); volg de repo met
 > *Watch → Custom → Releases* om een melding te krijgen.
 
+## Zo ziet het eruit
+
+![Dashboard: lading, vermogens, prijsoverzicht met advies, bewaking, energie per dag en 24 uur verloop met de verzonden stand](docs/img/dashboard.png)
+
+*Het meegeleverde dashboard (`dashboards/humsienk.yaml`, alleen standaardkaarten). Onderaan 24 uur: 's avonds
+zelfverbruik, vasthouden tot het dal, 's nachts laden tot ~100 % en daarna vasthouden voor de dure uren.*
+
 ## Wat je krijgt
 - SOC, batterijvermogen, AC-laadvermogen uit het net, vermogen netpoort, noodstroom, PV, setpoint-terugmelding
 - drie interne temperaturen (géén celtemperaturen, zie `docs/registers.md`)

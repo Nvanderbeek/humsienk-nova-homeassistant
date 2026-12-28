@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.2.2 (28-12-2026)
+- README: screenshot van het dashboard (`docs/img/dashboard.png`). Geen wijzigingen aan de packages.
+
 ## v0.2.1 (28-12-2026)
 - Rustiger laden: `laadtempo` 1,2 en `slottempo` 1,6 (was 2,5), zodat de interne temperatuur (30075) ruim
   onder 65 °C blijft; temperatuurrem: bij 30075 >= 62 °C wordt het dalslot ruimer berekend.

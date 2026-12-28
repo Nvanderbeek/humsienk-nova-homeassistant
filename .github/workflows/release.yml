@@ -1,0 +1,40 @@
+name: release
+# Maakt automatisch een GitHub-release zodra er op main een nieuwe versie bovenaan CHANGELOG.md staat
+# ("## vX.Y[.Z] (datum)"). Eerst dezelfde controles als checks.yml; bestaat de tag al, dan gebeurt er niets.
+on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install yamllint ruff pytest pyyaml jinja2
+      - run: yamllint packages/ dashboards/
+      - run: ruff check scripts tests
+      - run: pytest -q
+      - name: Versie en releasetekst uit CHANGELOG.md
+        id: versie
+        run: |
+          versie=$(grep -m1 -oE '^## v[0-9]+(\.[0-9]+){1,2}' CHANGELOG.md | cut -c4-)
+          test -n "$versie"
+          awk -v v="## $versie" 'index($0, v) == 1 {f = 1; next} /^## v/ {f = 0} f' CHANGELOG.md > notes.md
+          printf '\n---\nDe sturing staat standaard uit; lees eerst het hoofdstuk *Sturing* in de README. Ontladen max. 800 W, AI-planning van de cloud altijd uit, Modbus alleen-lezen.\n' >> notes.md
+          echo "versie=$versie" >> "$GITHUB_OUTPUT"
+      - name: Release maken als die nog niet bestaat
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSIE: ${{ steps.versie.outputs.versie }}
+        run: |
+          if gh release view "$VERSIE" >/dev/null 2>&1; then
+            echo "Release $VERSIE bestaat al"
+          else
+            gh release create "$VERSIE" --target "$GITHUB_SHA" --title "$VERSIE" --notes-file notes.md
+          fi

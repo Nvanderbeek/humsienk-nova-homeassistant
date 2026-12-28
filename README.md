@@ -20,6 +20,8 @@ draait sinds 22-12-2026 op dezelfde NOVA.
 > voor het **einde van de salderingsregeling (1-1-2027)**: terugleveren levert dan weinig meer op, dus
 > zonnestroom opslaan en goedkope uren benutten wordt belangrijker. Gedrag en instellingen kunnen per
 > versie nog veranderen; lees bij elke update de [CHANGELOG](CHANGELOG.md).
+> Elke nieuwe versie in de changelog wordt automatisch een [release](../../releases); volg de repo met
+> *Watch → Custom → Releases* om een melding te krijgen.
 
 ## Wat je krijgt
 - SOC, batterijvermogen, AC-laadvermogen uit het net, vermogen netpoort, noodstroom, PV, setpoint-terugmelding

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.3 (28-12-2026)
+- Advies rekent behoudend met een rendement van 0,80 (was 0,85): laden en leveren lonen pas als de dure
+  prijs >= goedkope prijs / 0,80 + € 0,03 slijtage. Op vlakke dagen blijft de batterij vaker op vasthouden.
+
 ## v0.2.2 (28-12-2026)
 - README: screenshot van het dashboard (`docs/img/dashboard.png`). Geen wijzigingen aan de packages.
 
